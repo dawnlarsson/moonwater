@@ -368,21 +368,101 @@ static b32 signin_event(const struct window_event address_to event)
 
         ui_kit.now = (b64)ui_kit_clock();
         signin_lay(signin.width, -signin.height);
+        if (signin.form && event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT && down && !(event->flags & WINDOW_KEY_CANCEL))
+        {
+                b32 hit = false;
+
+                for (positive k = 0; k < signin.field_count; k++)
+                {
+                        struct ui_text address_to t = &signin.fields[k].edit;
+                        b32 on = t->doc.selections && ui_text_inside(t, ui_kit.pointer_x, ui_kit.pointer_y);
+
+                        if (t->doc.selections)
+                        {
+                                if (on != t->focused)
+                                        signin.dirty = true;
+                                ui_field_focus(t, on);
+                                hit |= on;
+                        }
+                }
+                if (hit)
+                        ui_view_let_go(&signin.big->view);
+        }
+        if (signin.form && signin.field_count && event->type == WINDOW_EVENT_KEY && down && event->a == UI_KEY_TAB &&
+            !(event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_ALT)))
+        {
+                b32 back = (event->flags & WINDOW_KEY_SHIFT) != 0;
+                int focused = -1;
+
+                for (positive k = 0; k < signin.field_count; k++)
+                        if (signin.fields[k].edit.doc.selections && signin.fields[k].edit.focused)
+                        {
+                                focused = (int)k;
+                                break;
+                        }
+                if (focused >= 0)
+                {
+                        int next = focused + (back ? -1 : 1);
+
+                        ui_field_focus(&signin.fields[focused].edit, false);
+                        while (next >= 0 && next < (int)signin.field_count && !signin.fields[next].edit.doc.selections)
+                                next += back ? -1 : 1;
+                        if (next >= 0 && next < (int)signin.field_count)
+                                ui_field_focus(&signin.fields[next].edit, true), ui_text_wake(&signin.fields[next].edit);
+                        else
+                        {
+                                int to = ui_view_next(&signin.big->view, back ? signin.big->view.tree.count : -1, back ? -1 : 1);
+                                if (to >= 0)
+                                        ui_view_put(ui, &signin.big->view, to, null, 0);
+                                else
+                                {
+                                        int wrap = back ? (int)signin.field_count - 1 : 0;
+                                        if (signin.fields[wrap].edit.doc.selections)
+                                                ui_field_focus(&signin.fields[wrap].edit, true), ui_text_wake(&signin.fields[wrap].edit);
+                                }
+                        }
+                        return signin.dirty = true;
+                }
+                if (signin.big->view.keys || signin.big->view.group.keys)
+                {
+                        asks = ui_view_event(ui, &signin.big->view, event);
+                        signin.dirty |= (asks & UI_VIEW_DRAW) != 0;
+                        if (!signin.big->view.keys && !signin.big->view.group.keys)
+                        {
+                                int target = back ? (int)signin.field_count - 1 : 0;
+                                while (target >= 0 && target < (int)signin.field_count && !signin.fields[target].edit.doc.selections)
+                                        target += back ? -1 : 1;
+                                if (target >= 0 && target < (int)signin.field_count)
+                                        ui_field_focus(&signin.fields[target].edit, true), ui_text_wake(&signin.fields[target].edit), signin.dirty = true;
+                        }
+                        return !(asks & UI_VIEW_QUIT);
+                }
+                if (!back)
+                {
+                        for (positive k = 0; k < signin.field_count; k++)
+                                if (signin.fields[k].edit.doc.selections)
+                                        return ui_field_focus(&signin.fields[k].edit, true), ui_text_wake(&signin.fields[k].edit), signin.dirty = true;
+                }
+                else
+                {
+                        int to = ui_view_next(&signin.big->view, signin.big->view.tree.count, -1);
+                        if (to >= 0)
+                                return ui_view_put(ui, &signin.big->view, to, null, 0), signin.dirty = true;
+                }
+        }
         for (positive k = 0; signin.form && k < signin.field_count; k++)
         {
                 struct ui_text address_to t = &signin.fields[k].edit;
 
                 if (!t->doc.selections)
                         continue;
-                if (event->type == WINDOW_EVENT_BUTTON && down)
-                        ui_field_focus(t, ui_text_inside(t, ui_kit.pointer_x, ui_kit.pointer_y));
                 asks = event->type != WINDOW_EVENT_KEY || t->focused ? ui_field_event(ui, t, null, event, ui_kit.pointer_x, ui_kit.pointer_y) : 0;
                 if (event->type == WINDOW_EVENT_BUTTON && (asks == UI_TEXT_COMMIT || asks == UI_TEXT_CANCEL))
                         asks = 0;
                 if (asks & UI_TEXT_SUBMIT)
                 {
                         ui_field_focus(t, false);
-                        if (k + 1 < signin.field_count)
+                        if (k + 1 < signin.field_count && signin.fields[k + 1].edit.doc.selections)
                                 ui_field_focus(&signin.fields[k + 1].edit, true);
                         else
                                 signin_send(0);
@@ -401,7 +481,7 @@ static b32 signin_event(const struct window_event address_to event)
 
 static fn signin_language(void)
 {
-        signin_read();
+        signin.dirty = true;
 }
 
 // The prober's word read again when it is due: a network that no longer asks for a sign-in ends the window. A field's caret blinks.

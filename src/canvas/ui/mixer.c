@@ -573,7 +573,12 @@ static fn mixer_draw(unsigned int address_to pixels)
                 return;
         }
         if (mixer.outputs)
+        {
+                struct ui_list address_to l = &mixer.big->outputs;
+                l->lit = l->focus >= 0;
+                l->keys = mixer.focused && !mixer.big->view.keys && !mixer.big->view.group.keys;
                 return ui_view_draw(ui, &mixer.big->view, mixer.focused);
+        }
         ui_strips_draw(ui, strips, mixer.focused && !mixer.big->view.group.keys && !mixer.big->view.keys);
         ui_view_draw(ui, &mixer.big->view, mixer.focused);
         // What there is to say instead of strips or beside them.
@@ -594,7 +599,7 @@ static b32 mixer_event(const struct window_event address_to event)
         p32 bits, asks;
 
         if (event->type == WINDOW_EVENT_KEY && down && event->a == UI_KEY_ESCAPE)
-                return false;
+                return !mixer.quick;
         // The pages: Control with Page Up and Page Down, or Tab (a press on a tab is the view's, below).
         if (!mixer.quick && mixer.have && event->type == WINDOW_EVENT_KEY && down && (event->flags & WINDOW_KEY_CONTROL) &&
             (event->a == UI_KEY_PAGE_UP || event->a == UI_KEY_PAGE_DOWN || event->a == UI_KEY_TAB))
@@ -617,17 +622,55 @@ static b32 mixer_event(const struct window_event address_to event)
         {
                 struct ui_list address_to l = &mixer.big->outputs;
 
-                if (event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON)
-                        ui_view_list_click(ui, &mixer.big->view, event, ui_kit.pointer_x, ui_kit.pointer_y, null);
-                if (l->toggled)
+                if (event->type == WINDOW_EVENT_KEY && down && l->count > 0)
                 {
-                        if (l->toggled_cell == MIXER_COLUMN_PLAYS)
-                                mixer_output_choose(l->toggled - 1);
-                        else if (l->toggled_cell == MIXER_COLUMN_MIRROR)
-                                mixer_mirror_turn(l->toggled - 1);
-                        l->toggled = 0;
+                        b32 moved = false;
+                        int key = (int)event->a;
+
+                        if ((key == UI_KEY_ENTER || key == UI_KEY_ENTER_PAD || key == UI_KEY_SPACE) && !(event->flags & WINDOW_KEY_REPEAT))
+                        {
+                                if (l->focus < 0)
+                                        l->focus = l->id[0];
+                                if (l->focus >= 0)
+                                {
+                                        const struct audio_state address_to page = &mixer.big->copy;
+                                        b32 virt = l->focus > 0 && (unsigned int)l->focus <= page->devices &&
+                                                   (page->device_list[l->focus - 1].flags & AUDIO_STATE_DEVICE_VIRTUAL) != 0;
+                                        if (key == UI_KEY_SPACE && l->focus > 0 && (unsigned int)l->focus <= page->devices &&
+                                            !(page->device_list[l->focus - 1].flags & AUDIO_STATE_DEVICE_ACTIVE))
+                                                mixer_mirror_turn(l->focus);
+                                        else if (virt)
+                                                mixer_mirror_turn(l->focus);
+                                        else
+                                                mixer_output_choose(l->focus);
+                                        mixer.dirty = true;
+                                }
+                                return true;
+                        }
+                        if (ui_view_list_key(ui, &mixer.big->view, l, key, &moved))
+                                mixer.dirty = true;
+                        return true;
                 }
-                mixer.dirty = true;
+                if (event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON)
+                {
+                        int hover = l->hover, down_row = l->down, scroll = l->scroll.scroll;
+                        int s_hover = l->scroll.hover, s_held = l->scroll.held, cell_down = l->cell_down;
+
+                        ui_view_list_click(ui, &mixer.big->view, event, ui_kit.pointer_x, ui_kit.pointer_y, null);
+                        if (l->toggled)
+                        {
+                                if (l->toggled_cell == MIXER_COLUMN_PLAYS)
+                                        mixer_output_choose(l->toggled - 1);
+                                else if (l->toggled_cell == MIXER_COLUMN_MIRROR)
+                                        mixer_mirror_turn(l->toggled - 1);
+                                l->toggled = 0;
+                                mixer.dirty = true;
+                        }
+                        else if (event->type == WINDOW_EVENT_BUTTON || l->hover != hover || l->down != down_row ||
+                                 l->scroll.scroll != scroll || l->scroll.hover != s_hover || l->scroll.held != s_held ||
+                                 l->cell_down != cell_down)
+                                mixer.dirty = true;
+                }
                 return true;
         }
         bits = ui_strips_event(ui, &mixer.big->strips, event);

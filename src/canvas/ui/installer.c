@@ -952,7 +952,7 @@ static fn installer_draw(unsigned int address_to pixels)
         installer_layout();
         ui_side_place(ui, big->side_box.x, big->side_box.w);
         l->stripe = 2, l->lit = l->focus >= 0;
-        l->keys = installer.focused && !big->view.group.keys && !big->field.focused && !big->pass.focused;
+        l->keys = installer.focused && !big->view.keys && !big->view.group.keys && !big->field.focused && !big->pass.focused;
         if (installer.step == INSTALLER_STEP_APPS)
                 installer_cards_paint(ui, false);
         if ((field = installer_active_field()))
@@ -1062,11 +1062,23 @@ static b32 installer_event_take(const struct window_event address_to event)
                         installer_join();
                 if (asks & (UI_TEXT_CANCEL | UI_TEXT_SUBMIT))
                         ui_field_focus(field, false);
+                if ((asks & UI_TEXT_CANCEL) && field == &big->pass)
+                        ui_field_close(&big->pass), big->net_chosen = -1, big->net_name[0] = 0;
                 if (asks)
                         return installer.dirty = true;
         }
-        if (event->type == WINDOW_EVENT_KEY && down && event->a == UI_KEY_ESCAPE && installer.step != INSTALLER_STEP_RUN)
-                return false;
+        if (event->type == WINDOW_EVENT_KEY && down && event->a == UI_KEY_ESCAPE)
+        {
+                if (installer.step == INSTALLER_STEP_NETWORK && big->net_chosen >= 0)
+                        ui_field_close(&big->pass), big->net_chosen = -1, big->net_name[0] = 0, installer.dirty = true;
+                else if (installer.step > INSTALLER_STEP_LANGUAGE && installer.step <= INSTALLER_STEP_REVIEW)
+                {
+                        if (installer.step == INSTALLER_STEP_REVIEW)
+                                installer.failed = false;
+                        installer_act(0);
+                }
+                return true;
+        }
         if (installer.step == INSTALLER_STEP_APPS && installer_cards_event(event))
                 return true;
         asks = ui_view_event(ui, &big->view, event);
@@ -1083,9 +1095,9 @@ static b32 installer_event_take(const struct window_event address_to event)
         {
                 b32 moved = false;
 
-                if (event->a == UI_KEY_ENTER)
+                if (event->a == UI_KEY_ENTER || event->a == UI_KEY_ENTER_PAD || event->a == UI_KEY_SPACE)
                         return installer_pick(l->focus), true;
-                if (ui_list_key(ui, l, (int)event->a, &moved))
+                if (ui_view_list_key(ui, &big->view, l, (int)event->a, &moved))
                 {
                         if (moved && installer.step != INSTALLER_STEP_NETWORK)
                                 installer_pick(l->focus);
@@ -1095,9 +1107,14 @@ static b32 installer_event_take(const struct window_event address_to event)
         }
         if (event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON)
         {
+                int hover = l->hover, down_row = l->down, scroll = l->scroll.scroll;
+                int s_hover = l->scroll.hover, s_held = l->scroll.held;
+
                 if ((row = ui_list_click(ui, l, event, ui_kit.pointer_x, ui_kit.pointer_y)) >= 0)
                         installer_pick(row);
-                installer.dirty = true;
+                if (event->type == WINDOW_EVENT_BUTTON || row >= 0 || l->hover != hover || l->down != down_row ||
+                    l->scroll.scroll != scroll || l->scroll.hover != s_hover || l->scroll.held != s_held)
+                        installer.dirty = true;
         }
         return true;
 }

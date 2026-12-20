@@ -1067,6 +1067,8 @@ static fn software_search_asked(p32 asks)
 
 static b32 software_search_starts(const struct window_event address_to e)
 {
+        if (e->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_ALT))
+                return false;
         switch (e->a)
         {
         case UI_KEY_ESCAPE: case UI_KEY_TAB: case UI_KEY_ENTER: case UI_KEY_ENTER_PAD:
@@ -1135,6 +1137,13 @@ static b32 software_key(const struct window_event address_to event)
         }
         if (ui_page_context_key(&software.ui, &software.page, &software.list, event))
                 return true;
+        if ((event->flags & WINDOW_KEY_CONTROL) && !(event->flags & (WINDOW_KEY_ALT | WINDOW_KEY_SHIFT)) && ui_key_letter(event) == 'f')
+        {
+                struct ui_text address_to field = software_search_field();
+
+                ui_field_focus(field, true), ui_text_wake(field);
+                return ui_page_redraw(&software.page), true;
+        }
         if (software_search_typed() || software_search_starts(event) || (software.search.focused && event->a != UI_KEY_TAB))
         {
                 struct ui_text address_to field = software_search_field();
@@ -1182,7 +1191,8 @@ static b32 software_control_hit(const struct ui_control address_to c, int x, int
 static fn software_custom_paint(struct ui address_to ui)
 {
         int scale = ui->scale > 0 ? ui->scale : 100, wide = software.width * 100 / scale, tall = software.height * 100 / scale;
-        int w = wide - 2 * UI_PAD < 440 ? wide - 2 * UI_PAD : 440, pad = 24, inner = w - 2 * pad;
+        int max_w = wide - 2 * UI_PAD;
+        int w = max_w < 440 ? max_w : 440, pad = w < 240 ? 12 : 24, inner = w - 2 * pad;
         int h = pad + ui_types[UI_TITLE_LARGE].line + UI_GAP3 + UI_LINE + UI_GAP3 + 78 + (software.custom_error[0] ? UI_LINE + UI_GAP2 : 0) + UI_GAP3 + UI_ROW + pad;
         int x, y, top, left, right, start, bw = 96;
         unsigned int ink = ui_role(UI_ON_SURFACE) | 0xff000000u, quiet = ui_text_colour(ui, UI_ON_SURFACE_VARIANT) | 0xff000000u;
@@ -1191,8 +1201,15 @@ static fn software_custom_paint(struct ui address_to ui)
 
         if (!software.custom_open)
                 return;
-        if (inner < 180)
-                inner = 180, w = inner + 2 * pad;
+        if (w < 64)
+                w = wide > 0 ? wide : 64;
+        inner = w - 2 * pad;
+        if (inner < 1)
+                inner = 1;
+        if (2 * bw + UI_GAP2 > inner)
+                bw = (inner - UI_GAP2) / 2;
+        if (bw < 32)
+                bw = 32;
         x = (wide - w) / 2, y = (tall - h) / 2;
         if (y < UI_PAD)
                 y = UI_PAD;
@@ -1257,16 +1274,30 @@ static b32 software_custom_event(const struct window_event address_to event)
                         return software_custom_submit(), true;
         }
         if (event->type != WINDOW_EVENT_WHEEL)
-                ui_field_event(&software.ui, &software.custom_field, &software.popup, event, ui_kit.pointer_x, ui_kit.pointer_y), ui_page_redraw(&software.page);
+        {
+                b32 h0 = software.custom_btn[0].hover, h1 = software.custom_btn[1].hover;
+                p32 asks = ui_field_event(&software.ui, &software.custom_field, &software.popup, event, ui_kit.pointer_x, ui_kit.pointer_y);
+
+                if (event->type == WINDOW_EVENT_MOTION)
+                {
+                        software.custom_btn[0].hover = software_control_hit(&software.custom_btn[0], ui_kit.pointer_x, ui_kit.pointer_y);
+                        software.custom_btn[1].hover = software_control_hit(&software.custom_btn[1], ui_kit.pointer_x, ui_kit.pointer_y);
+                        if (software.custom_btn[0].hover || software.custom_btn[1].hover)
+                                ui_kit_shape = WINDOW_POINTER_HAND;
+                }
+                if (asks || software.custom_btn[0].hover != h0 || software.custom_btn[1].hover != h1)
+                        ui_page_redraw(&software.page);
+        }
         return true;
 }
 
 static int software_term_pane_h(void)
 {
-        if (!software.term_open || software.height < 240)
+        int least = ui_dev(&software.ui, 160), most = ui_dev(&software.ui, 360);
+        if (!software.term_open || software.height < ui_dev(&software.ui, 240))
                 return 0;
         int h = (software.height * 42) / 100;
-        return h < 160 ? 160 : h > 360 ? 360 : h;
+        return h < least ? least : h > most ? most : h;
 }
 
 static fn software_term_paint(struct ui address_to ui)
@@ -1307,14 +1338,22 @@ static fn software_term_paint(struct ui address_to ui)
 
 static b32 software_event(const struct window_event address_to event)
 {
-        if (software.term_open && event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT && (event->flags & WINDOW_KEY_DOWN) &&
-            software_control_hit(&software.term_btn, ui_kit.pointer_x, ui_kit.pointer_y))
+        int pane_h = software_term_pane_h();
+        if (pane_h > 0)
         {
-                if (software.term_running)
-                        ui_job_kill(&software.job);
-                else
-                        software.term_open = false, ui_page_redraw(&software.page);
-                return true;
+                int py = event->type == WINDOW_EVENT_MOTION ? (int)event->b : ui_kit.pointer_y;
+                if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT && (event->flags & WINDOW_KEY_DOWN) &&
+                    !(event->flags & WINDOW_KEY_CANCEL) && software_control_hit(&software.term_btn, ui_kit.pointer_x, ui_kit.pointer_y))
+                {
+                        if (software.term_running)
+                                ui_job_kill(&software.job);
+                        else
+                                software.term_open = false, ui_page_redraw(&software.page);
+                        return true;
+                }
+                if ((event->type == WINDOW_EVENT_BUTTON || event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_WHEEL) &&
+                    py >= software.height - pane_h)
+                        return true;
         }
         if (software.term_running)
                 return true;
@@ -1371,11 +1410,13 @@ static b32 software_frame(void)
 static fn software_size(unsigned int width, unsigned int height)
 {
         struct windows address_to t = software.own.table;
+        unsigned int most = t->stride && t->stride < t->output_width ? t->stride : t->output_width;
 
-        software.width = (int)(width > t->output_width ? t->output_width : width);
+        software.width = (int)(width > most ? most : width);
         software.height = (int)(height > t->output_height ? t->output_height : height);
         ui_scratch_fit(&software.ui, (unsigned int)software.width);
-        software_layout(), ui_page_column_show(&software.ui, &software.page), ui_page_redraw(&software.page);
+        software.choosing = -1;
+        software_layout(), ui_page_column_show(&software.ui, &software.page), ui_page_menu_close(&software.page, &software.popup), ui_page_redraw(&software.page);
 }
 
 static long software_tick(long timeout, long address_to other)

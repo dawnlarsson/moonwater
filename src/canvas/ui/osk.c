@@ -822,11 +822,21 @@ static b32 osk_event(const struct window_event address_to event)
         // The keyboard has no keys of its own: a key the window gets is the kit's to ignore (the window never has them).
         if (event->type == WINDOW_EVENT_MOTION)
         {
-                if (osk.alt_key >= 0)
-                        ui_kit_pointer(ui, osk.alts, osk.alt_count, WINDOW_EVENT_MOTION, event->a, event->b, false, event->flags);
-                else
-                        ui_kit_pointer(ui, osk.keys, OSK_CONTROLS, WINDOW_EVENT_MOTION, event->a, event->b, false, event->flags);
-                osk.dirty = true;
+                struct ui_control address_to ctls = osk.alt_key >= 0 ? osk.alts : osk.keys;
+                int count = osk.alt_key >= 0 ? osk.alt_count : OSK_CONTROLS;
+                unsigned char was_hover[OSK_CONTROLS], was_down[OSK_CONTROLS];
+                b32 changed = false;
+
+                if (count > OSK_CONTROLS)
+                        count = OSK_CONTROLS;
+                for (int k = 0; k < count; k++)
+                        was_hover[k] = (unsigned char)ctls[k].hover, was_down[k] = (unsigned char)ctls[k].down;
+                ui_kit_pointer(ui, ctls, count, WINDOW_EVENT_MOTION, event->a, event->b, false, event->flags);
+                for (int k = 0; k < count; k++)
+                        if ((unsigned char)ctls[k].hover != was_hover[k] || (unsigned char)ctls[k].down != was_down[k])
+                                changed = true;
+                if (changed)
+                        osk.dirty = true;
         }
         else if (event->type == WINDOW_EVENT_BUTTON && event->a == UI_POINTER_LEFT)
         {
@@ -851,15 +861,16 @@ static b32 osk_event(const struct window_event address_to event)
                 else
                 {
                         // Lifted on an accent of the row: it is typed (osk_accent). Lifted anywhere else, nothing is sent but the key's up.
+                        b32 cancelled = (event->flags & WINDOW_KEY_CANCEL) != 0;
                         int letter = osk.alt_key, at = letter >= 0 ? osk_alt_hit(ui_kit.pointer_x, ui_kit.pointer_y) : -1, side = osk.side_held;
                         unsigned int ch = at >= 0 ? osk.alt_chars[at] : 0;
 
                         osk.side_held = -1;
                         osk_release();
                         osk_alts_close();
-                        if (ch)
+                        if (!cancelled && ch)
                                 osk_accent(letter, ch);
-                        if (side >= 0 && osk_hit(ui_kit.pointer_x, ui_kit.pointer_y) == side)
+                        if (!cancelled && side >= 0 && osk_hit(ui_kit.pointer_x, ui_kit.pointer_y) == side)
                         {
                                 if (side == OSK_KEYS + OSK_SIDE_CLOSE)
                                 {

@@ -69,7 +69,7 @@ static struct
         struct windows_issues board;
         char text[NOTICES_SHOWN][NOTICES_TEXT], keys[NOTICES_SHOWN][32];
         unsigned int codes[NOTICES_SHOWN]; // each listed item's issue code: a network's sign-in opens the sign-in window, any other Settings
-        int width, height, shown;
+        int width, height, shown, scale_seen;
         unsigned int ground;
         b32 focused, dirty, calendar;
         struct notices_calendar address_to page;
@@ -293,7 +293,15 @@ static void notices_draw(unsigned int address_to pixels)
                 ui_alert_draw(ui, &notices.alert, notices.width * 100 / scale, notices.height * 100 / scale);
         }
         else
+        {
+                if (notices.scale_seen && notices.scale_seen != ui->scale)
+                {
+                        notices.scale_seen = ui->scale;
+                        ui_popmenu_size(&notices.ui, &notices.menu, ui_app_room(&notices_app));
+                        ui_app_place(&notices_app, notices.menu.width, notices.menu.height);
+                }
                 ui_popmenu_draw(ui, &notices.menu);
+        }
 }
 
 // Settings on its System notices page: started with -n, which lifts a Settings already up and asks it for that page.
@@ -345,8 +353,16 @@ static b32 notices_event(const struct window_event address_to event)
                 notices.dirty |= (asks & UI_VIEW_DRAW) != 0;
                 return !(asks & UI_VIEW_QUIT);
         }
-        answer = ui_popmenu_event(&notices.ui, &notices.menu, event, ui_kit.pointer_x, ui_kit.pointer_y);
-        notices.dirty = true;
+        {
+                int hot = notices.menu.hot, scroll = notices.menu.scroll.scroll;
+                int s_hover = notices.menu.scroll.hover, s_held = notices.menu.scroll.held;
+
+                answer = ui_popmenu_event(&notices.ui, &notices.menu, event, ui_kit.pointer_x, ui_kit.pointer_y);
+                if (event->type != WINDOW_EVENT_MOTION || answer != UI_MENU_NOTHING ||
+                    notices.menu.hot != hot || notices.menu.scroll.scroll != scroll ||
+                    notices.menu.scroll.hover != s_hover || notices.menu.scroll.held != s_held)
+                        notices.dirty = true;
+        }
         if (answer == UI_MENU_NOTHING || answer == UI_MENU_OPEN)
                 return true;
         if (answer == UI_MENU_GONE)
@@ -363,10 +379,52 @@ static b32 notices_event(const struct window_event address_to event)
         return false;
 }
 
+static fn notices_size(unsigned int width, unsigned int height)
+{
+        struct windows address_to t = notices.own.table;
+        unsigned int most = t->stride && t->stride < t->output_width ? t->stride : t->output_width;
+
+        if (notices.scale_seen && notices.scale_seen != notices.ui.scale)
+        {
+                notices.scale_seen = notices.ui.scale;
+                if (notices.alert_kind)
+                {
+                        struct window_place place;
+                        int w = ui_px(&notices.ui, UI_ALERT_W), h = ui_px(&notices.ui, UI_ALERT_H);
+                        ui_app_size(&notices_app, (unsigned int)w, (unsigned int)h);
+                        memory_zero(&place, sizeof(place));
+                        place.how = WINDOW_PLACE_CENTER | WINDOW_PLACE_SIZE;
+                        place.width = (unsigned int)notices.width, place.height = (unsigned int)notices.height;
+                        windows_place_set(notices.own.table, notices.own.row, &place);
+                        return;
+                }
+                if (notices.calendar)
+                {
+                        int cw = ui_px(&notices.ui, NOTICES_CALENDAR_W);
+                        ui_app_place(&notices_app, cw, notices_calendar_lay(cw, ui_app_room(&notices_app)));
+                        return;
+                }
+                ui_popmenu_size(&notices.ui, &notices.menu, ui_app_room(&notices_app));
+                ui_app_place(&notices_app, notices.menu.width, notices.menu.height);
+                return;
+        }
+        notices.width = (int)(width > most ? most : width);
+        notices.height = (int)(height > t->output_height ? t->output_height : height);
+        ui_scratch_fit(&notices.ui, (unsigned int)notices.width);
+        notices.dirty = true;
+}
+
 static fn notices_language(void)
 {
         if (notices.alert_kind)
+        {
+                if (!notices.alert_title)
+                        string_copy_bounded((string_address)notices.alert.title,
+                                            (string_address)(notices.alert_kind == UI_ALERT_WARNING ? WORDS(settings_badge_warning) : WORDS(settings_badge_error)),
+                                            sizeof(notices.alert.title));
+                notices.dirty = true;
                 return;
+        }
         if (notices.calendar)
         {
                 notices_calendar_read();
@@ -375,6 +433,7 @@ static fn notices_language(void)
         }
         notices_board();
         ui_popmenu_size(&notices.ui, &notices.menu, ui_app_room(&notices_app));
+        ui_app_place(&notices_app, notices.menu.width, notices.menu.height);
         notices.dirty = true;
 }
 
@@ -397,6 +456,7 @@ static int notices_open(void)
                 {
                         struct window_place place;
                         int w = ui_px(&notices.ui, UI_ALERT_W), h = ui_px(&notices.ui, UI_ALERT_H);
+                        notices.scale_seen = notices.ui.scale;
                         ui_app_size(&notices_app, (unsigned int)w, (unsigned int)h);
                         memory_zero(&place, sizeof(place));
                         place.how = WINDOW_PLACE_CENTER | WINDOW_PLACE_SIZE;
@@ -434,6 +494,7 @@ static int notices_open(void)
                 canvas_jingle_play(&ctl, &jingle, CTL_SOCKET, CANVAS_JINGLE_POP, CTL_NONE, (long)(ui_kit_clock() / 1000000ll), 0);
                 ctl_disconnect(&ctl);
         }
+        notices.scale_seen = notices.ui.scale;
         if (notices.calendar)
         {
                 int width = ui_px(&notices.ui, NOTICES_CALENDAR_W);
@@ -459,6 +520,7 @@ static struct ui_app notices_app = {
         .ground = &notices.ground,
         .open = notices_open,
         .language = notices_language,
+        .size = notices_size,
         .event = notices_event,
         .dismiss = true, // and by the keys going elsewhere
         .width = &notices.width,

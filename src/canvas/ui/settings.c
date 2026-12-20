@@ -4244,6 +4244,8 @@ static fn settings_dialog_open(int kind, int row)
         ui_buttons_set(&d->buttons, 0, WORDS(settings_link_cancel), null);
         ui_buttons_set(&d->buttons, 1, WORDS(settings_link_connect), null);
         ui_control_start(&d->buttons.button[0]), ui_control_start(&d->buttons.button[1]);
+        if (kind == SETTINGS_DIALOG_PAIR)
+                d->buttons.count = 1;
         d->spin.kind = UI_SPINNER, ui_control_start(&d->spin);
         if (kind == SETTINGS_DIALOG_CONNECT)
         {
@@ -4542,11 +4544,31 @@ static fn settings_dialog_focus(int field)
 {
         struct settings_dialog address_to d = &settings_dialog;
         d->focus = field;
+        d->buttons.keys = 0;
         ui_field_focus(&d->field[!field], false), ui_field_focus(&d->field[field], true), ui_text_wake(&d->field[field]);
         ui_page_redraw(&settings.page);
 }
 
-// Every key is the pop-up's while it is up: Escape ends it, Tab and Shift+Tab move between the fields, Enter connects (or closes).
+static fn settings_dialog_button(void)
+{
+        struct settings_dialog address_to d = &settings_dialog;
+        if (d->kind == SETTINGS_DIALOG_TRUST_KEY)
+        {
+                if (d->buttons.fired == 2)
+                        settings_dialog_submit();
+                else if (d->buttons.fired == 1)
+                        settings_dialog_close(), settings_trust_browse();
+                else if (d->buttons.fired == 0)
+                        settings_dialog_escape();
+                return;
+        }
+        if (d->buttons.fired == 1)
+                settings_dialog_submit();
+        else if (d->buttons.fired == 0)
+                settings_dialog_escape();
+}
+
+// Every key is the pop-up's while it is up: Escape ends it, Tab and Shift+Tab move between fields and buttons, Enter/Space acts.
 static b32 settings_dialog_key(const struct window_event address_to event)
 {
         struct settings_dialog address_to d = &settings_dialog;
@@ -4554,16 +4576,63 @@ static b32 settings_dialog_key(const struct window_event address_to event)
         b32 typing_key = settings_dialog_is_key(d->kind) && (d->fields & 1u);
         b32 typing = typing_connect || typing_key;
         int key = (int)event->a;
+        p32 asks;
         if (!(event->flags & WINDOW_KEY_DOWN) || ui_key_modifier(key))
                 return true;
         if (key == UI_KEY_ESCAPE)
                 return settings_dialog_escape(), true;
-        // Tab to the next field and Shift+Tab to the one before it (of two, each is the other).
+        if (d->buttons.keys || !typing)
+        {
+                if (!d->buttons.keys && d->buttons.count && (key == UI_KEY_TAB || key == UI_KEY_LEFT || key == UI_KEY_RIGHT))
+                {
+                        ui_kit.keyed = 1;
+                        d->buttons.keys = (key == UI_KEY_TAB && (event->flags & WINDOW_KEY_SHIFT)) || key == UI_KEY_LEFT ? d->buttons.count : 1;
+                        return ui_page_redraw(&settings.page), true;
+                }
+                asks = ui_buttons_key(&d->buttons, event);
+                if (asks & UI_BUTTONS_DRAW)
+                        ui_page_redraw(&settings.page);
+                if (asks & UI_BUTTONS_FIRED)
+                        return settings_dialog_button(), true;
+                if (asks & UI_BUTTONS_TAKEN)
+                {
+                        if (!d->buttons.keys && typing)
+                        {
+                                if (typing_connect)
+                                        settings_dialog_focus((event->flags & WINDOW_KEY_SHIFT) ? 1 : 0);
+                                else
+                                        ui_field_focus(&d->field[0], true), ui_text_wake(&d->field[0]);
+                        }
+                        return true;
+                }
+        }
+        // Tab to the next field and Shift+Tab to the one before it (and into the dialog's buttons past either end).
         if (key == UI_KEY_TAB)
         {
-                int step = (event->flags & WINDOW_KEY_SHIFT) ? -1 : 1;
+                b32 back = (event->flags & WINDOW_KEY_SHIFT) != 0;
                 if (typing_connect)
-                        settings_dialog_focus((d->focus + step + 2) % 2);
+                {
+                        if (!back && d->focus == 0)
+                                settings_dialog_focus(1);
+                        else if (back && d->focus == 1)
+                                settings_dialog_focus(0);
+                        else if (d->buttons.count)
+                        {
+                                ui_kit.keyed = 1;
+                                ui_field_focus(&d->field[0], false), ui_field_focus(&d->field[1], false);
+                                d->buttons.keys = back ? d->buttons.count : 1;
+                                ui_page_redraw(&settings.page);
+                        }
+                        else
+                                settings_dialog_focus((d->focus + (back ? -1 : 1) + 2) % 2);
+                }
+                else if (typing_key && d->buttons.count)
+                {
+                        ui_kit.keyed = 1;
+                        ui_field_focus(&d->field[0], false);
+                        d->buttons.keys = back ? d->buttons.count : 1;
+                        ui_page_redraw(&settings.page);
+                }
                 return true;
         }
         if (key == UI_KEY_ENTER || key == UI_KEY_ENTER_PAD)
@@ -4617,25 +4686,7 @@ static b32 settings_dialog_event(const struct window_event address_to event)
         if (asks & UI_BUTTONS_DRAW)
                 ui_page_redraw(&settings.page);
         if (asks & UI_BUTTONS_FIRED)
-        {
-                if (d->kind == SETTINGS_DIALOG_TRUST_KEY)
-                {
-                        if (d->buttons.fired == 2)
-                                settings_dialog_submit();
-                        else if (d->buttons.fired == 1)
-                                settings_dialog_close(), settings_trust_browse();
-                        else if (d->buttons.fired == 0)
-                                settings_dialog_escape();
-                }
-                else
-                {
-                        if (d->buttons.fired == 1)
-                                settings_dialog_submit();
-                        else if (d->buttons.fired == 0)
-                                settings_dialog_escape();
-                }
-                return true;
-        }
+                return settings_dialog_button(), true;
         if ((asks & UI_BUTTONS_TAKEN) || !typing)
                 return true;
         if (typing_connect)
@@ -4897,7 +4948,7 @@ static fn settings_dialog_paint(struct ui address_to ui)
         ui_buttons_place(ui, &d->buttons, left, ui_dev(ui, top), right - left);
         if (buttons > 1)
                 d->buttons.button[buttons - 1].variant = UI_BUTTON_PRIMARY, d->buttons.button[buttons - 1].disabled = !keep_res && !key_modal && d->phase != SETTINGS_DIALOG_TYPING;
-        ui_buttons_draw(ui, &d->buttons, false);
+        ui_buttons_draw(ui, &d->buttons, settings.focused);
 }
 
 static fn settings_waiting_say(void)
@@ -6168,6 +6219,8 @@ static fn settings_filter_asked(p32 asks)
 
 static b32 settings_filter_starts(const struct window_event address_to e)
 {
+        if (e->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_ALT))
+                return false;
         switch (e->a)
         {
         case UI_KEY_ESCAPE: case UI_KEY_TAB: case UI_KEY_ENTER: case UI_KEY_ENTER_PAD: case UI_KEY_SPACE:
@@ -6310,7 +6363,15 @@ static b32 settings_key(const struct window_event address_to event)
         }
         if (settings.confirm.what < 0 ? event->a != UI_KEY_DELETE : event->a != UI_KEY_ENTER && event->a != UI_KEY_ENTER_PAD && event->a != UI_KEY_SPACE)
                 ui_confirm_drop(&settings.confirm);
-        if (settings_filter_typed() || settings_filter_starts(event))
+        if ((event->flags & WINDOW_KEY_CONTROL) && !(event->flags & (WINDOW_KEY_ALT | WINDOW_KEY_SHIFT)) && ui_key_letter(event) == 'f')
+        {
+                struct ui_text address_to field = settings_filter_field();
+
+                ui_field_focus(field, true), ui_text_wake(field);
+                return ui_page_redraw(&settings.page), true;
+        }
+        if (settings_filter_typed() || settings_filter_starts(event) ||
+            (settings.filter_open && settings.filter_edit.focused && (event->flags & WINDOW_KEY_CONTROL) && !(event->flags & WINDOW_KEY_ALT) && ui_key_letter(event) == 'v'))
         {
                 struct ui_text address_to field = settings_filter_field();
                 p32 asks;

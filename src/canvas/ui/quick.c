@@ -513,6 +513,8 @@ static int quick_lay(int width, int limit)
         // The rotation lock has no glyph of its own yet: the circling arrow stands for the turn.
         static const int icons[QUICK_TILES] = {UI_ICON_NETWORK, UI_ICON_BLUETOOTH, UI_ICON_AIRPLANE, UI_ICON_MOON, UI_ICON_REFRESH, UI_ICON_SUN};
         int shown[QUICK_TILES], count = 0, rows, columns, tile_w;
+        int scale = quick.ui.scale > 0 ? quick.ui.scale : 100;
+        int logical_w = width > 0 ? width * 100 / scale : QUICK_W;
 
         quick_words();
         for (int k = 0; k < QUICK_TILES; k++)
@@ -523,7 +525,9 @@ static int quick_lay(int width, int limit)
                         shown[count++] = k;
         }
         rows = (count + QUICK_TILE_ROW - 1) / QUICK_TILE_ROW, columns = rows ? (count + rows - 1) / rows : 1;
-        tile_w = (QUICK_W - 2 * QUICK_INSET - (columns - 1) * UI_GAP1) / columns;
+        tile_w = (logical_w - 2 * QUICK_INSET - (columns - 1) * UI_GAP1) / columns;
+        if (tile_w < 1)
+                tile_w = 1;
         // The app's value is the slider's while no hand has it.
         if (!big->brightness.down && !big->brightness.sliding && quick.bright >= 0)
                 big->brightness.value = ui_q(quick.bright);

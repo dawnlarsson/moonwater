@@ -1181,6 +1181,12 @@ static fn editor_pill_draw(struct ui address_to ui, struct editor_tab address_to
         }
 }
 
+static fn editor_pill_hover_clear(void)
+{
+        if (editor.chips[0].hover || editor.chips[1].hover)
+                editor.chips[0].hover = editor.chips[1].hover = false, editor.dirty = true;
+}
+
 static b32 editor_pill_event(struct editor_tab address_to tab, const struct window_event address_to event)
 {
         if (tab->view.sel.dragging || tab->view.gutter_drag || tab->view.drag.armed || tab->view.bar.held)
@@ -1188,6 +1194,8 @@ static b32 editor_pill_event(struct editor_tab address_to tab, const struct wind
         // The pill's kit controls are routed as one array: a press holds one control, and a second call's press would let it go.
         if (event->type == WINDOW_EVENT_MOTION)
         {
+                if (event->a < -1000 || event->b < -1000)
+                        return editor_pill_hover_clear(), false;
                 if (editor.mode_shown)
                         ui_kit_pointer(&editor.ui, editor.chips, editor.wrap_shown ? 2 : 1, WINDOW_EVENT_MOTION, event->a, event->b, false, event->flags);
                 if (editor_pill_in(editor.pill_box, event->a, event->b))
@@ -1247,23 +1255,39 @@ static fn editor_blank_draw(struct ui address_to ui)
         int tw = ui_kit_measure(ui, (string_address)title, UI_TITLE_MEDIUM);
         ui_kit_text(ui, cx - tw / 2, ui_kit_baseline(ui, cy - ui_dev(ui, 22), UI_TITLE_MEDIUM), (string_address)title, UI_TITLE_MEDIUM, ink, 0);
 
-        int total_w = 4 * btn_w + 3 * gap;
-        if (total_w > bw - ui_dev(ui, 32))
-                btn_w = (bw - ui_dev(ui, 32) - 3 * gap) / 4, total_w = 4 * btn_w + 3 * gap;
-        int x0 = cx - total_w / 2, y0 = cy + ui_dev(ui, 14);
         const char address_to labels[4] = {"New File", "Open File", "Terminal", "Explorer"};
+        int avail_w = bw - ui_dev(ui, 32), min_btn_w = ui_dev(ui, 96);
         for (int k = 0; k < 4; k++)
         {
-                int px = x0 + k * (btn_w + gap);
-                editor.blank_btn[k][0] = px, editor.blank_btn[k][1] = y0, editor.blank_btn[k][2] = btn_w, editor.blank_btn[k][3] = btn_h;
-                struct ui_box box = ui_box_px(px, y0, btn_w, btn_h, ui_dev(ui, UI_RADIUS) * 256);
+                int need = ui_kit_measure(ui, (string_address)labels[k], UI_LABEL_MEDIUM) + ui_dev(ui, 24);
+                if (need > min_btn_w)
+                        min_btn_w = need;
+        }
+        int cols = 4 * min_btn_w + 3 * gap <= avail_w ? 4 : 2;
+        int row_w = cols * btn_w + (cols - 1) * gap;
+        if (row_w > avail_w)
+        {
+                btn_w = (avail_w - (cols - 1) * gap) / cols;
+                if (btn_w < ui_dev(ui, 64))
+                        btn_w = ui_dev(ui, 64);
+                row_w = cols * btn_w + (cols - 1) * gap;
+        }
+        int x0 = cx - row_w / 2, y0 = cy + ui_dev(ui, 14);
+        for (int k = 0; k < 4; k++)
+        {
+                int col = k % cols, row = k / cols;
+                int px = x0 + col * (btn_w + gap), py = y0 + row * (btn_h + gap);
+                editor.blank_btn[k][0] = px, editor.blank_btn[k][1] = py, editor.blank_btn[k][2] = btn_w, editor.blank_btn[k][3] = btn_h;
+                struct ui_box box = ui_box_px(px, py, btn_w, btn_h, ui_dev(ui, UI_RADIUS) * 256);
                 ui_kit_fill(ui, &box, k == 0 ? accent : card, null);
                 if (k > 0)
                         ui_kit_ring(ui, &box, ui_q8(ui, 1), rim);
-                int lw = ui_kit_measure(ui, (string_address)labels[k], UI_LABEL_MEDIUM);
-                int ty = y0 + (btn_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2;
+                char cut[64];
+                string_address lbl = ui_fit(ui, (string_address)labels[k], UI_LABEL_MEDIUM, btn_w - ui_dev(ui, 12), cut, sizeof(cut));
+                int lw = ui_kit_measure(ui, lbl, UI_LABEL_MEDIUM);
+                int ty = py + (btn_h - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2;
                 unsigned int tink = k == 0 ? (0xff000000u | window_contrast(accent & 0xffffffu)) : ink;
-                ui_kit_text(ui, px + (btn_w - lw) / 2, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), (string_address)labels[k], UI_LABEL_MEDIUM, tink, 0);
+                ui_kit_text(ui, px + (btn_w - lw) / 2, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), lbl, UI_LABEL_MEDIUM, tink, 0);
         }
 }
 
@@ -1293,11 +1317,7 @@ static fn editor_close_dlg_draw(struct ui address_to ui)
 
         // Checkbox: "Always discard and never show this warning"
         int chk_sz = ui_dev(ui, 16), chk_x = dx + pad, chk_y = dy + pad + ui_dev(ui, 62);
-        struct ui_box cbox = ui_box_px(chk_x, chk_y, chk_sz, chk_sz, ui_dev(ui, 4) * 256);
-        ui_kit_fill(ui, &cbox, editor.close_dlg.check_always ? accent : (ui_role(UI_SURFACE) | 0xff000000u), null);
-        ui_kit_ring(ui, &cbox, ui_q8(ui, 1), editor.close_dlg.check_always ? accent : rim);
-        if (editor.close_dlg.check_always)
-                ui_icon(ui, UI_ICON_PLUS, chk_x + ui_dev(ui, 2), chk_y + ui_dev(ui, 2), chk_sz - ui_dev(ui, 4), 0, 0xffffffffu);
+        ui_cell_check_draw(ui, chk_x, chk_y, chk_sz, editor.close_dlg.check_always, false, false, false, ink, ui_role(UI_OUTLINE_VARIANT));
         const char address_to chk_lbl = "Always discard and never show this warning";
         ui_kit_text(ui, chk_x + chk_sz + ui_dev(ui, 8), ui_kit_baseline(ui, chk_y - ui_dev(ui, 1), UI_LABEL_MEDIUM), (string_address)chk_lbl, UI_LABEL_MEDIUM, ink, 0);
         editor.close_dlg.box_check[0] = chk_x, editor.close_dlg.box_check[1] = chk_y - ui_dev(ui, 4);
@@ -1314,8 +1334,8 @@ static fn editor_close_dlg_draw(struct ui address_to ui)
         {
                 boxes[k][0] = xs[k], boxes[k][1] = by, boxes[k][2] = btn_w, boxes[k][3] = btn_h;
                 struct ui_box b = ui_box_px(xs[k], by, btn_w, btn_h, ui_dev(ui, UI_RADIUS) * 256);
-                unsigned int bg = k == 2 ? accent : k == 1 ? 0xffb42318u : (ui_role(UI_SURFACE) | 0xff000000u);
-                unsigned int fg = k == 0 ? ink : 0xffffffffu;
+                unsigned int bg = k == 2 ? accent : k == 1 ? (ui_role(UI_ERROR) | 0xff000000u) : (ui_role(UI_SURFACE) | 0xff000000u);
+                unsigned int fg = k == 2 ? (0xff000000u | window_contrast(accent & 0xffffffu)) : k == 1 ? (ui_role(UI_ON_ERROR) | 0xff000000u) : ink;
                 ui_kit_fill(ui, &b, bg, null);
                 if (k == 0)
                         ui_kit_ring(ui, &b, ui_q8(ui, 1), rim);
@@ -1785,6 +1805,21 @@ static struct ui_dock_ws_ops editor_dock_ops(void)
         };
 }
 
+static fn editor_grab_skip(struct ui address_to ui)
+{
+        if (!editor.own.table)
+                return;
+        int reach = 0;
+        if (editor.count > 0 && editor.text_box.y == 0)
+        {
+                struct ui_dock_ws_ops ops = editor_dock_ops();
+                reach = ui_dock_ws_reach(ui, &editor.dock, &ops, editor.text_box.w, editor.text_box.h);
+                if (reach > 0)
+                        reach += editor.text_box.x;
+        }
+        __atomic_store_n(&editor.own.table->grab_skip[editor.own.row], (unsigned int)(reach > 0 ? reach : 0), __ATOMIC_RELEASE);
+}
+
 static fn editor_dock_draw(struct ui address_to ui)
 {
         struct ui_dock_ws_ops ops = editor_dock_ops();
@@ -1798,6 +1833,7 @@ static fn editor_draw(unsigned int address_to pixels)
 
         ui_begin(ui, pixels, editor.own.stride, editor.width, editor.height);
         editor_layout();
+        editor_grab_skip(ui);
         if (editor.find.mode != UI_FINDBAR_CLOSED)
         {
                 const char address_to hints[6] = {"", WORDS(editor_find_hint), WORDS(editor_find_replace_hint),
@@ -1838,11 +1874,16 @@ static fn editor_command(p32 command)
                 return; // Ctrl+W disabled: Ctrl+Shift+W closes a tab, in every dock (ui_dock_ws_key)
 }
 
+#ifndef UI_KEY_F5
+#define UI_KEY_F5 63
+#endif
 #define EDITOR_RELOAD DOC_CMDS
 
 static b32 editor_reload_key(const struct window_event address_to event)
 {
-        return event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_CONTROL) && ((p32)event->b | 0x60) == 'r';
+        unsigned int flags = event->flags;
+        return event->type == WINDOW_EVENT_KEY && !(flags & (WINDOW_KEY_ALT | WINDOW_KEY_SHIFT)) &&
+               (((flags & WINDOW_KEY_CONTROL) && ui_key_letter(event) == 'r') || event->a == UI_KEY_F5);
 }
 
 static fn editor_close_dlg_confirm_discard(void)
@@ -1897,9 +1938,9 @@ static b32 editor_close_dlg_event(const struct window_event address_to event)
                 return false;
         if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN))
         {
-                if (event->a == 1) // Escape
+                if (event->a == UI_KEY_ESCAPE)
                         editor.close_dlg.open = 0, editor.dirty = true;
-                else if (event->a == 28 || event->a == 96) // Enter
+                else if (event->a == UI_KEY_ENTER || event->a == UI_KEY_ENTER_PAD)
                         editor_close_dlg_confirm_save();
                 return true;
         }
@@ -1911,7 +1952,8 @@ static b32 editor_close_dlg_event(const struct window_event address_to event)
                         ui_kit_shape = WINDOW_POINTER_HAND;
                 return true;
         }
-        if (event->type == WINDOW_EVENT_BUTTON && (p32)event->a == UI_POINTER_LEFT && (event->flags & WINDOW_KEY_DOWN))
+        if (event->type == WINDOW_EVENT_BUTTON && (p32)event->a == UI_POINTER_LEFT &&
+            (event->flags & WINDOW_KEY_DOWN) && !(event->flags & WINDOW_KEY_CANCEL))
         {
                 int px = ui_kit.pointer_x, py = ui_kit.pointer_y;
                 if (editor_pill_in(editor.close_dlg.box_check, px, py))
@@ -1995,12 +2037,24 @@ static b32 editor_event(const struct window_event address_to event)
                         return editor_open_explorer(null), true;
         }
         if (editor_dock_event(event))
+        {
+                if (event->type == WINDOW_EVENT_MOTION)
+                        editor_pill_hover_clear();
                 return true;
+        }
         if (editor_term_event(event))
+        {
+                if (event->type == WINDOW_EVENT_MOTION)
+                        editor_pill_hover_clear();
                 return true;
+        }
         tab = editor_now();
         if (tab && tab->kind == UI_DOCK_TAB_FILES)
+        {
+                if (event->type == WINDOW_EVENT_MOTION)
+                        editor_pill_hover_clear();
                 return editor_exp_event(tab, event), true;
+        }
         if (editor_pill_event(tab, event))
                 return true;
         if (editor_reload_key(event) && (event->flags & WINDOW_KEY_DOWN) && tab->changed_on_disk)
@@ -2070,6 +2124,13 @@ static b32 editor_focus(b32 focused)
 {
         editor.focused = focused;
         editor_keys();
+        if (!focused)
+        {
+                ui_dock_ws_cancel(&editor.dock);
+                editor.chips[0].hover = editor.chips[1].hover = false;
+                for (int at = 0; at < editor.count; at++)
+                        editor.tabs[at].exp_hover = -1;
+        }
         if (focused)
                 for (int at = 0; at < editor.count; at++)
                         editor_check_disk(&editor.tabs[at]);
@@ -2144,6 +2205,7 @@ static int editor_start(void)
 
         windows_output(table, 0, &screen_x, &screen_y, &screen_w, &screen_h);
         __atomic_store_n(&table->pinch_wanted[editor.own.row], 1u, __ATOMIC_RELEASE);
+        __atomic_store_n(&table->grab_skip[editor.own.row], 0u, __ATOMIC_RELEASE);
         editor.width = screen_w * 3 / 5, editor.height = screen_h * 3 / 4;
         ui_free(table, editor.own.row, editor.width, editor.height, 0);
         ui_scratch_fit(&editor.ui, (unsigned int)screen_w);

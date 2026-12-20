@@ -3123,9 +3123,13 @@ static b32 files_key(const struct window_event address_to event)
                         return files_menu_do(shortcuts[k].act), files.dirty = true, true;
         if (key == UI_KEY_ESCAPE && files.finding)
                 return files_find(false), true;
-        // Escape with nothing to let go of is the window's back (a pad's right face button): the folder shown before.
+        // Escape with nothing to let go of cancels an active picker, or otherwise navigates Back (a pad's right face button).
         if (key == UI_KEY_ESCAPE && settled && !control && !alt && !shift)
+        {
+                if (files_picking)
+                        return files_pick_act(0), files.dirty = true, true;
                 return files_menu_do(FILES_ACT_BACK), files.dirty = true, true;
+        }
         if (!control && !alt && event->b > ' ' && event->b != 0x7f && key != UI_KEY_SPACE)
                 return files_type_ahead((p32)event->b), true;
         if ((shift && key == FILES_KEY_F10) || key == FILES_KEY_MENU)

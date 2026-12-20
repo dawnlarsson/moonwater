@@ -80,7 +80,7 @@ static struct
         positive modes_at, title_at;
         b32 modes_fresh, title_owed, margin_spoiled[2], stretched[2];
         int shift[2];
-        unsigned int painted_ink, painted_paper;
+        unsigned int painted_ink, painted_paper, painted_accent;
         b32 glassy; // canvas terminal glass: the window is glass, and a cell whose paper is the default's is clear (terminal_paper_of)
 
         b32 dirty, changed, reading, gone, hung, keyed, sync_held;
@@ -182,6 +182,19 @@ static void terminal_front_reset(void)
 static void terminal_configure(b32 master, unsigned int width, unsigned int height);
 static void terminal_title_of(int tid, b32 master, bipolar shell);
 
+static void terminal_hover_sync(b32 force)
+{
+        b32 want = !terminal.reading && (terminal_tabs.count > 0 || mouse_mode != 0);
+
+        if (!force && want == terminal.hovering)
+                return;
+        if (terminal.hovering && !want)
+                ui_dock_ws_cancel(&terminal_tabs.dock);
+        terminal.hovering = want;
+        if (terminal.own.table)
+                __atomic_store_n(&terminal.own.table->hover_off[terminal.own.row], want ? 0u : 1u, __ATOMIC_RELEASE);
+}
+
 static void terminal_tab_switch(int idx)
 {
         if (idx < 0 || idx >= terminal_tabs.count || idx == terminal_tabs.active)
@@ -191,9 +204,7 @@ static void terminal_tab_switch(int idx)
         struct terminal_tab_slot address_to t = &terminal_tabs.slot[idx];
         terminal_slot_load(t);
         terminal_front_reset();
-        terminal.hovering = mouse_mode != 0;
-        if (!terminal.reading && terminal.own.table)
-                __atomic_store_n(&terminal.own.table->hover_off[terminal.own.row], terminal.hovering ? 0u : 1u, __ATOMIC_RELEASE);
+        terminal_hover_sync(true);
         ui_dock_ws_focus_tab(&terminal_tabs.dock, idx);
         terminal.valid[0] = terminal.valid[1] = 0, terminal.forced = true, terminal.dirty = true;
         terminal_configure(terminal.master, terminal.width, terminal.height);
@@ -1435,19 +1446,31 @@ static unsigned long terminal_tabs_key(void)
 {
         const struct ui_dock_ws address_to ws = &terminal_tabs.dock;
         p32 key = 2166136261u;
-        unsigned long part[14] = {(unsigned long)terminal_tabs.count, (unsigned long)terminal_tabs.active, terminal.width, terminal_tab_bar_h(),
-                                  (unsigned long)(ws->hover_node + 2), (unsigned long)(ws->hover_tab + 2), (unsigned long)ws->hover_close,
-                                  (unsigned long)(ws->hover_add + 2), (unsigned long)ws->dragging | (unsigned long)ws->tear_off << 1,
-                                  (unsigned long)(ws->drop_idx + 2), terminal_default_ink() | (unsigned long)terminal_default_paper() << 24,
-                                  terminal_ground(terminal.frame[2], 0, 0),
+        unsigned long part[19] = {(unsigned long)terminal_tabs.count, (unsigned long)terminal_tabs.active, terminal.width, terminal_tab_bar_h(),
+                                  (unsigned long)(ws->root + 2), (unsigned long)(ws->active_leaf + 2), (unsigned long)(ws->drop_node + 2),
+                                  (unsigned long)(ws->drop_zone + 2), (unsigned long)(ws->hover_node + 2), (unsigned long)(ws->hover_tab + 2),
+                                  (unsigned long)ws->hover_close, (unsigned long)(ws->hover_add + 2),
+                                  (unsigned long)ws->dragging | (unsigned long)ws->tear_off << 1, (unsigned long)(ws->drop_idx + 2),
+                                  terminal_default_ink() | (unsigned long)terminal_default_paper() << 24,
+                                  ui_role(UI_ACCENT_BRIGHT) & 0xffffffu,
+                                  terminal.frame[2] ? terminal_ground(terminal.frame[2], 0, 0) : terminal_default_paper(),
                                   (unsigned long)(ws->drag_tab + 2) | (unsigned long)(ws->arm_how) << 8 | (unsigned long)(ws->arm_tid + 2) << 16,
                                   ws->dragging ? (unsigned long)(unsigned int)(ws->drag_x - ws->drag_grab) : 0};
 
         key = hash_fnv1a(key, part, sizeof(part));
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+        {
+                const struct ui_dock_node address_to n = &ws->nodes[i];
+                if (n->kind != UI_DOCK_TABS)
+                        continue;
+                unsigned char meta[3] = {(unsigned char)i, n->ntabs, n->active};
+                key = hash_fnv1a(key, meta, sizeof(meta));
+                if (n->ntabs > 0)
+                        key = hash_fnv1a(key, n->tabs, n->ntabs <= UI_DOCK_MAX_TABS ? n->ntabs : UI_DOCK_MAX_TABS);
+        }
         for (int t = 0; t < terminal_tabs.count; t++)
         {
                 const char address_to name = terminal_tab_title_cb(t);
-
                 unsigned int status = terminal_tab_status_cb(t);
 
                 key = hash_fnv1a(key, name, string_length((string_address)name));
@@ -1465,7 +1488,7 @@ static void terminal_grab_skip(void)
         {
                 struct ui measure = terminal_kit(null);
                 struct ui_dock_ws_ops reach_ops = terminal_dock_ops();
-                int reach = ui_dock_ws_reach(&measure, &terminal_tabs.dock, &reach_ops, (int)terminal.width, (int)terminal_tab_bar_h());
+                int reach = ui_dock_ws_reach(&measure, &terminal_tabs.dock, &reach_ops, (int)terminal.width, (int)terminal.height);
 
                 __atomic_store_n(&terminal.own.table->grab_skip[terminal.own.row], (unsigned int)(reach > 0 ? reach : 0), __ATOMIC_RELEASE);
         }
@@ -1487,8 +1510,8 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
                 terminal_fill(whole, (int)(terminal.pad + column * terminal.cell_w), 0, terminal.cell_w, tbh, terminal_ground(frame, 0, column), false);
         if (terminal.width > grid_end)
                 terminal_fill(whole, (int)grid_end, 0, terminal.width - grid_end, tbh, terminal_ground(frame, 0, COLUMNS - 1), false);
-        paper = terminal_ground(frame, 0, 0) & 0xffffffu;
-        ops.ground = paper ? paper : 0x010101u; // the glass's mean, or the cells' paper: the dock reads its inks from it (ui_dock_ws_inks_for)
+        paper = terminal_default_paper() & 0xffffffu;
+        ops.ground = paper ? paper : 0x010101u; // matches terminal_panes_draw so dragging never flashes paper/glass contrast
         ui_dock_ws_draw(&kit, &terminal_tabs.dock, 0, 0, (int)terminal.width, (int)tbh, &ops);
 }
 
@@ -1645,12 +1668,13 @@ static unsigned long terminal_list_key(const struct window_cell address_to now)
 {
         const terminal_word address_to words = (const terminal_word address_to)now;
         unsigned long count = (unsigned long)ROWS * COLUMNS * sizeof(struct window_cell) / sizeof(terminal_word), hash = 1469598103934665603ul;
-        unsigned long extra[6] = {terminal.size, terminal.width, terminal.height, (unsigned long)terminal_scale(),
-                                  terminal_default_ink(), terminal_default_paper()};
+        unsigned long extra[8] = {terminal.size, terminal.width, terminal.height, (unsigned long)terminal_scale(),
+                                  terminal_default_ink(), terminal_default_paper(), ui_role(UI_ACCENT_BRIGHT) & 0xffffffu,
+                                  !terminal.reading && terminal_tabs.count > 0 ? terminal_tabs_key() : 0ul};
 
         for (unsigned long at = 0; at < count; at++)
                 hash = (hash ^ (unsigned long)words[at]) * 1099511628211ul;
-        for (int k = 0; k < 6; k++)
+        for (int k = 0; k < 8; k++)
                 hash = (hash ^ extra[k]) * 1099511628211ul;
         return hash;
 }
@@ -1689,7 +1713,8 @@ static void terminal_damage_add(int address_to x1, int address_to y1, int addres
    frame (terminal_frame), which draws only what changed. */
 static b32 terminal_panes(void)
 {
-        return !terminal.reading && terminal_tabs.count > 0 && (terminal_tabs.dock.dragging || ui_dock_ws_split(&terminal_tabs.dock));
+        return !terminal.reading && terminal_tabs.count > 0 &&
+               (ui_dock_ws_split(&terminal_tabs.dock) || (terminal_tabs.dock.dragging && terminal_tabs.dock.drop_zone >= 0));
 }
 
 struct terminal_place
@@ -1877,6 +1902,7 @@ static b32 terminal_frame(void)
         unsigned int address_to pixels, address_to whole, first, shown, total, rows, from;
         struct windows address_to table = terminal.own.table;
         unsigned int own = terminal.own.row, ink = terminal_default_ink(), paper = terminal_default_paper();
+        unsigned int accent = ui_role(UI_ACCENT_BRIGHT) & 0xffffffu;
         struct window_cell address_to now, address_to drawn, address_to screen;
         b32 bar, bar_told, any, right = false, turning, full, stretched = false, margin, visible, tabs;
         unsigned long tabs_key = 0;
@@ -1886,8 +1912,9 @@ static b32 terminal_frame(void)
                 return terminal_panes_frame();
         if (terminal.panes_drawn)
                 terminal_panes_left();
-        if (ink != terminal.painted_ink || paper != terminal.painted_paper)
-                terminal.valid[0] = terminal.valid[1] = 0, terminal.painted_ink = ink, terminal.painted_paper = paper;
+        if (ink != terminal.painted_ink || paper != terminal.painted_paper || accent != terminal.painted_accent)
+                terminal.valid[0] = terminal.valid[1] = 0, terminal.painted_ink = ink, terminal.painted_paper = paper,
+                terminal.painted_accent = accent;
         if ((slot = terminal_next()) < 0)
                 return false;
         if (!terminal.frames && !terminal_frames())
@@ -2091,8 +2118,7 @@ static void terminal_open(unsigned int wide, unsigned int high, unsigned int lef
         unsigned int display_w, display_h, pixels_w, pixels_h;
         int display_x, display_y, screen_w, screen_h;
 
-        __atomic_store_n(&table->hover_off[terminal.own.row], 1u, __ATOMIC_RELEASE);
-        terminal.hovering = false;
+        terminal_hover_sync(true);
         __atomic_store_n(&table->pinch_wanted[terminal.own.row], 1u, __ATOMIC_RELEASE);
         windows_output(table, 0, &display_x, &display_y, &screen_w, &screen_h);
         display_w = min((unsigned int)screen_w, table->output_width), display_h = min((unsigned int)screen_h, table->output_height);
@@ -2111,14 +2137,66 @@ static void terminal_open(unsigned int wide, unsigned int high, unsigned int lef
                 windows_place_free(table, terminal.own.row);
 }
 
+static void terminal_tabs_regrid(unsigned int columns, unsigned int rows)
+{
+        if (terminal.reading || terminal_tabs.count <= 1 || ui_dock_ws_split(&terminal_tabs.dock))
+                return;
+        for (int i = 0; i < terminal_tabs.count; i++)
+        {
+                if (i == terminal_tabs.active)
+                        continue;
+                terminal_tab_visit(i);
+                unsigned int r = min(rows, window->history);
+                if (columns != window->columns || r != window->rows)
+                {
+                        window->columns = columns, window->rows = r;
+                        regrid(-1);
+                        if (!terminal.gone)
+                                grid_tell(terminal.master);
+                        terminal_view_clamp();
+                }
+                terminal_tab_home(i);
+        }
+}
+
+static void terminal_tabs_regrid_split(void)
+{
+        if (terminal.reading || terminal_tabs.count <= 0 || !ui_dock_ws_split(&terminal_tabs.dock))
+                return;
+        struct ui measure = terminal_kit(null);
+        struct ui_dock_ws address_to ws = &terminal_tabs.dock;
+
+        ui_dock_layout(ws->nodes, (ui_u32)ws->root, (int)terminal.width, (int)terminal.height, ui_dock_ws_gutter(&measure), ws->rects);
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+        {
+                int rect[4];
+                if (!ui_dock_ws_pane_rect(&measure, ws, i, rect))
+                        continue;
+                const struct ui_dock_node address_to n = &ws->nodes[i];
+                for (int k = 0; k < (int)n->ntabs; k++)
+                {
+                        int tid = (int)n->tabs[k];
+                        if (tid < 0 || tid >= terminal_tabs.count)
+                                continue;
+                        b32 visit = tid != terminal_tabs.active;
+                        if (visit)
+                                terminal_tab_visit(tid);
+                        terminal_pane_fit((unsigned int)rect[2], (unsigned int)rect[3]);
+                        if (visit)
+                                terminal_tab_home(tid);
+                }
+        }
+}
+
 static void terminal_configure(b32 master, unsigned int width, unsigned int height)
 {
         struct windows address_to table = terminal.own.table;
 
-        /* split into panes, the window is as large as it is made, and each pane's tab is sized to its pane as it is drawn */
+        /* split into panes, the window is as large as it is made, and each pane's tab is sized to its pane */
         if (!terminal.reading && ui_dock_ws_split(&terminal_tabs.dock))
         {
                 terminal.width = min(width, table->output_width), terminal.height = min(height, table->output_height);
+                terminal_tabs_regrid_split();
                 terminal.valid[0] = terminal.valid[1] = 0, terminal.dirty = true;
                 return;
         }
@@ -2130,13 +2208,17 @@ static void terminal_configure(b32 master, unsigned int width, unsigned int heig
         terminal.pad_y = tbh + terminal.margin + (pixels_h > rows * terminal.cell_h + 2 * terminal.margin + tbh
                                                 ? (pixels_h - rows * terminal.cell_h - 2 * terminal.margin - tbh) / 2 : 0);
         if (pixels_w == terminal.width && pixels_h == terminal.height && columns == window->columns && rows == window->rows)
+        {
+                terminal_tabs_regrid(columns, rows);
                 return;
+        }
         window->columns = columns, window->rows = rows;
         regrid(-1);
         grid_tell(master);
         terminal_view_clamp();
         terminal_frames();
         terminal.width = pixels_w, terminal.height = pixels_h;
+        terminal_tabs_regrid(columns, rows);
 }
 
 static unsigned int terminal_size_read(void)
@@ -3454,6 +3536,8 @@ static b32 terminal_on_event(const struct window_event address_to event)
 static b32 terminal_on_focus(b32 focused)
 {
         terminal.modifiers = 0;
+        if (!focused && !terminal.reading)
+                ui_dock_ws_cancel(&terminal_tabs.dock), terminal.dirty = true;
         if (terminal.phase == TERMINAL_RUNNING && !terminal.reading)
         {
                 term_focus(focused);
@@ -3601,9 +3685,7 @@ static long terminal_tick(long timeout, long address_to other)
                 return *other = -1, terminal.phase == TERMINAL_STAYING && terminal.dirty ? TERMINAL_STALL_NANOSECONDS : -1;
         *other = terminal.master;
         terminal_drain_background();
-        if (!terminal.reading && (mouse_mode != 0) != terminal.hovering)
-                terminal.hovering = mouse_mode != 0,
-                __atomic_store_n(&terminal.own.table->hover_off[terminal.own.row], terminal.hovering ? 0u : 1u, __ATOMIC_RELEASE);
+        terminal_hover_sync(false);
         if (!terminal.reading && !terminal.gone && (terminal.changed || terminal.title_owed))
         {
                 positive title_now = (positive)ui_kit.now;
@@ -3784,6 +3866,7 @@ static int terminal_start(void)
         ui_dock_ws_init(&terminal_tabs.dock);
         ui_dock_ws_add_tab(&terminal_tabs.dock, 0);
         terminal_tab_save(0);
+        terminal_hover_sync(true);
         terminal.dirty = true, terminal.phase = TERMINAL_RUNNING;
         return -1;
 }
