@@ -111,10 +111,7 @@ static struct ui_app charge_app = {
 
 static b32 charge_main()
 {
-        memory_zero(&charge, sizeof(charge));
-        for (positive at = 1, took; at < (positive)program_argument_count(); at += took ? took : 1)
-                took = ui_app_option(&charge_app, at);
-        return ui_app_run(&charge_app);
+        return ui_app_main(&charge_app, &charge, sizeof(charge));
 }
 
 #endif // MOONWATER_CANVAS_CHARGE

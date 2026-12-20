@@ -48,17 +48,6 @@ static struct
 
 static struct ui_app share_app;
 
-// The compositor rung after a row changed: it looks at the casts again.
-static void share_ring(struct windows address_to table)
-{
-        bipolar door;
-
-        __atomic_add_fetch(&table->cast_serial, 1u, __ATOMIC_ACQ_REL);
-        door = system_open_at(AT_FDCWD, (string_address)WINDOWS_CLIP_DOOR, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-        if (door >= 0)
-                system_write_once((positive)door, "s", 1), system_close((positive)door);
-}
-
 // The oldest ask (by its ticket), or -1.
 static int share_oldest(const struct windows address_to table)
 {
@@ -94,7 +83,7 @@ static b32 share_answer(struct windows address_to table, int at, unsigned int ti
         row->kind = kind, row->target = target, row->target_pid = target_pid, row->sound = kind ? sound : 0;
         if (!__atomic_compare_exchange_n(&row->state, &asked, kind ? WINDOWS_CAST_PICKED : WINDOWS_CAST_REFUSED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
                 return false;
-        share_ring(table);
+        windows_cast_ring(table);
         return true;
 }
 
@@ -108,7 +97,7 @@ static void share_stop(struct windows address_to table, int at)
                         continue;
                 if (__atomic_compare_exchange_n(&table->casts[k].state, &live, WINDOWS_CAST_STOPPED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ||
                     __atomic_compare_exchange_n(&table->casts[k].state, &picked, WINDOWS_CAST_STOPPED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-                        share_ring(table);
+                        windows_cast_ring(table);
         }
 }
 

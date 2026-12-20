@@ -709,10 +709,7 @@ static struct ui_app quick_app = {
 
 static b32 quick_main()
 {
-        memory_zero(&quick, sizeof(quick));
-        for (positive at = 1, took; at < (positive)program_argument_count(); at += took ? took : 1)
-                took = ui_app_option(&quick_app, at);
-        return ui_app_run(&quick_app);
+        return ui_app_main(&quick_app, &quick, sizeof(quick));
 }
 
 #endif // MOONWATER_CANVAS_QUICK

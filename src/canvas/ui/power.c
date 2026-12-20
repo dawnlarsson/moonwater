@@ -96,10 +96,7 @@ static struct ui_app power_app = {
 
 static b32 power_main()
 {
-        memory_zero(&powerwin, sizeof(powerwin));
-        for (positive at = 1, took; at < (positive)program_argument_count(); at += took ? took : 1)
-                took = ui_app_option(&power_app, at);
-        return ui_app_run(&power_app);
+        return ui_app_main(&power_app, &powerwin, sizeof(powerwin));
 }
 
 #endif // MOONWATER_CANVAS_POWER

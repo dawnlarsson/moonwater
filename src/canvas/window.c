@@ -621,6 +621,17 @@ static inline unsigned int windows_rows(const struct windows *table)
         return rows < room ? rows : room;
 }
 
+// The compositor rung after a cast row changed: it looks at the casts again.
+static inline fn windows_cast_ring(struct windows address_to table)
+{
+        bipolar door;
+
+        __atomic_add_fetch(&table->cast_serial, 1u, __ATOMIC_ACQ_REL);
+        door = system_open_at(AT_FDCWD, (string_address)WINDOWS_CLIP_DOOR, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        if (door >= 0)
+                system_write_once((positive)door, "s", 1), system_close((positive)door);
+}
+
 /* Wheel readout ring & draw-list validation. */
 static void window_wheel_note(struct windows address_to table, unsigned int at, unsigned long long when, int stream)
 {

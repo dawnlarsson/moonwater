@@ -4444,6 +4444,9 @@ LANGUAGE_ID(action_copy, "Copy") \
 LANGUAGE_ID(action_cut, "Cut") \
 LANGUAGE_ID(action_paste, "Paste") \
 LANGUAGE_ID(action_select_all, "Select All") \
+LANGUAGE_ID(battery_low_detail, "%d%% left: charge soon") \
+LANGUAGE_ID(battery_off_detail, "Powering off in %d s unless charged") \
+LANGUAGE_ID(battery_very_low_detail, "%d%% left: charge now") \
 LANGUAGE_ID(calendar_clear, "Clear all") \
 LANGUAGE_ID(calendar_date_apr, "%1$s %2$d April") \
 LANGUAGE_ID(calendar_date_aug, "%1$s %2$d August") \
@@ -4798,15 +4801,12 @@ LANGUAGE_ID(settings_asks_first, "asks first") \
 LANGUAGE_ID(settings_badge_error, "Error") \
 LANGUAGE_ID(settings_badge_warning, "Warning") \
 LANGUAGE_ID(settings_battery_charging, ", Charging") \
-LANGUAGE_ID(settings_battery_left, "%d h %d min left") \
-LANGUAGE_ID(settings_battery_to_full, "%d h %d min to full") \
 LANGUAGE_ID(settings_battery_design, "%d%% of design") \
-LANGUAGE_ID(battery_low_detail, "%d%% left: charge soon") \
-LANGUAGE_ID(battery_very_low_detail, "%d%% left: charge now") \
-LANGUAGE_ID(battery_off_detail, "Powering off in %d s unless charged") \
 LANGUAGE_ID(settings_battery_discharging, ", Discharging") \
 LANGUAGE_ID(settings_battery_full, ", Full") \
 LANGUAGE_ID(settings_battery_idle, ", Not charging") \
+LANGUAGE_ID(settings_battery_left, "%d h %d min left") \
+LANGUAGE_ID(settings_battery_to_full, "%d h %d min to full") \
 LANGUAGE_ID(settings_bt_find_keys, "Enter listens for devices in pairing mode for ten seconds") \
 LANGUAGE_ID(settings_bt_listening, "listening for devices nearby: put a pad in its pairing mode") \
 LANGUAGE_ID(settings_bt_near_keys, "heard nearby: Enter pairs it") \
@@ -5780,7 +5780,9 @@ static inline p32 ui_font_flags(const struct ui address_to ui, const font_face a
 }
 
 // Bidirectional text in the kit's runs.
+#ifndef UI_BIDI_MOST
 #define UI_BIDI_MOST FONT_PARA // the code points of a paragraph whose islands are found (the engine's limit: a longer one is laid out by UAX #9 alone)
+#endif
 #define UI_BIDI_ROOM 3072 // the bytes of a run with its islands' marks: a run whose marks do not fit is laid out by UAX #9 alone
 #define UI_BIDI_DEEP 128  // the explicit marks open at once that are followed (UAX #9's 125, and room past it)
 #define UI_BIDI_PAIRS 63  // BD16's stack: a paragraph with more brackets open than this pairs none past them
@@ -6343,11 +6345,19 @@ extern b32 ui_hit(const struct ui address_to ui, b32 touch, int px, int py, int 
 // A hand's reports are kept in its press (struct ui_press, the one tracker):
 // ui_exp_neg is declared and implemented in ui.asm.c
 #define UI_PRESS_SAMPLES 16
+#ifndef UI_FLING_NS
 #define UI_FLING_NS 40000000ul // the horizon a flick's velocity is fitted over: the reports of its last 40 ms (at least three)
+#endif
+#ifndef UI_FLING_STALE_NS
 #define UI_FLING_STALE_NS 60000000ul // a lift this long after the last report is late: what the finger was doing at that report has begun to fall
+#endif
+#ifndef UI_FLING_LATE_NS
 #define UI_FLING_LATE_NS 120000000ul // and falls by e in this long past it: a panel tells its finger's lift late (optical and resistive ones by 50 to 150 ms,
                                      // a slow link or a busy compositor by as much) and the throw is then what the finger did, less, not nothing
+#endif
+#ifndef UI_FLING_GONE_NS
 #define UI_FLING_GONE_NS 160000000ul // a lift this long after the last report is a finger that rested (a panel is not later than this): it throws nothing
+#endif
 
 // The kit's time as the pass or the event set it (ui_kit.now), for the motion functions that take none.
 static positive ui_kit_time(void);
@@ -6474,8 +6484,12 @@ static int taskbar_globe_held(void)
 // The motion, in Q30 (see the motion above).
 
 // The kit's motion, Dawning Native's Rubber Band standard (its ui.js and ui.css), to the number.
+#ifndef UI_LN2
 #define UI_LN2 744261118ll                 // ln 2
+#endif
+#ifndef UI_INV_LN2
 #define UI_INV_LN2 1549082005ll            // 1 / ln 2
+#endif
 #define UI_PI_2_Q60 1811004864519280711ll  // pi / 2, in Q60
 #define UI_TWO_OVER_PI 683565276ll         // 2 / pi
 
@@ -7943,10 +7957,10 @@ struct ui_control
         };
 };
 _Static_assert(sizeof(struct ui_control) == 2064, "ui_control ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_control, count) == 48, "ui_control.count ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_control, hover) == 56, "ui_control.hover ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_control, focused) == 68, "ui_control.focused ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_control, item) == 72, "ui_control.item ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_control, count) == 48, "ui_control.count ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_control, hover) == 56, "ui_control.hover ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_control, focused) == 68, "ui_control.focused ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_control, item) == 72, "ui_control.item ABI must match ui.asm.c");
 
 // The row a control's ripple and hover cover, in logical pixels.
 static fn ui_control_row(const struct ui_control address_to c, int address_to x, int address_to y, int address_to w, int address_to h)
@@ -20310,29 +20324,29 @@ struct ui_list
 };
 _Static_assert(sizeof(struct ui_list_fold_slot) == 80, "ui_list_fold_slot ABI must match ui.asm.c");
 _Static_assert(sizeof(struct ui_list) == 2872, "ui_list ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, id) == 0, "ui_list.id ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, count) == 8, "ui_list.count ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, focus) == 48, "ui_list.focus ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, virtual) == 64, "ui_list.virtual ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, total) == 68, "ui_list.total ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, first) == 72, "ui_list.first ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, top) == 80, "ui_list.top ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, tall) == 88, "ui_list.tall ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, x) == 140, "ui_list.x ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, y) == 144, "ui_list.y ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, w) == 148, "ui_list.w ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, h) == 152, "ui_list.h ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, row_x) == 156, "ui_list.row_x ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, row_w) == 160, "ui_list.row_w ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, scroll.scroll) == 188, "ui_list.scroll.scroll ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, press.down) == 1028, "ui_list.press.down ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, grab) == 1320, "ui_list.grab ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, band_y1) == 1340, "ui_list.band_y1 ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, band_at) == 1344, "ui_list.band_at ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, tiles) == 1348, "ui_list.tiles ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, centre) == 1356, "ui_list.centre ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, stripe) == 1360, "ui_list.stripe ABI must match ui.asm.c");
-_Static_assert(__builtin_offsetof(struct ui_list, fold_pool) == 1512, "ui_list.fold_pool ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, id) == 0, "ui_list.id ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, count) == 8, "ui_list.count ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, focus) == 48, "ui_list.focus ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, virtual) == 64, "ui_list.virtual ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, total) == 68, "ui_list.total ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, first) == 72, "ui_list.first ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, top) == 80, "ui_list.top ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, tall) == 88, "ui_list.tall ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, x) == 140, "ui_list.x ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, y) == 144, "ui_list.y ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, w) == 148, "ui_list.w ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, h) == 152, "ui_list.h ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, row_x) == 156, "ui_list.row_x ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, row_w) == 160, "ui_list.row_w ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, scroll.scroll) == 188, "ui_list.scroll.scroll ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, press.down) == 1028, "ui_list.press.down ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, grab) == 1320, "ui_list.grab ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, band_y1) == 1340, "ui_list.band_y1 ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, band_at) == 1344, "ui_list.band_at ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, tiles) == 1348, "ui_list.tiles ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, centre) == 1356, "ui_list.centre ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, stripe) == 1360, "ui_list.stripe ABI must match ui.asm.c");
+_Static_assert(offset_of(struct ui_list, fold_pool) == 1512, "ui_list.fold_pool ABI must match ui.asm.c");
 
 #define UI_LIST_STRIPE_INK 0x0d       // the alpha of the ink a striped row is tinted with in dark mode (about 5 percent)
 #define UI_LIST_STRIPE_INK_LIGHT 0x06 // softer ink alpha in light mode (about 2.5 percent) so alternating rows stay subtle
@@ -26355,7 +26369,7 @@ static b32 ui_browser_open(const char address_to target)
 
         What opens a type is the person's choice for that type where there is one, else their choice for its kind (UI_OPEN_DEFAULTS,
         a line each: a type or a kind, a tab, a handler), else the first handler that opens the type: the kit's before a bowl's, one
-        that names it before one that names its whole group (image/*), one the launcher lists before a hidden one, in the bowls' order. A kind is what a person picks one program for (ui_open_kinds): the browser, mail, folders, text, images, video, music,
+        that names it before one that names its whole group (image/...), one the launcher lists before a hidden one, in the bowls' order. A kind is what a person picks one program for (ui_open_kinds): the browser, mail, folders, text, images, video, music,
         documents.
 */
 #define UI_OPEN_TYPE 128  // a type: major/minor, or x-scheme-handler/SCHEME
@@ -28164,6 +28178,14 @@ static positive ui_app_option(struct ui_app address_to app, positive at)
         return 0;
 }
 
+static b32 ui_app_main(struct ui_app address_to app, void address_to state, positive state_size)
+{
+        memory_zero(state, state_size);
+        for (positive at = 1, took; at < (positive)program_argument_count(); at += took ? took : 1)
+                took = ui_app_option(app, at);
+        return ui_app_run(app);
+}
+
 // The one mapping an app keeps what is large in (not the image's bss), bytes long and zeroed:
 static address_any ui_app_map(const struct ui_app address_to app, positive bytes)
 {
@@ -29229,8 +29251,12 @@ static p64 ui_text_hit(struct ui address_to ui, struct ui_text address_to t, int
 
 // The caret's blink: a rounded square wave, not a sine. The caret is solid for most of each half of its cycle and...
 #define UI_CARET_FULL 255u
+#ifndef UI_CARET_EDGE_PERCENT
 #define UI_CARET_EDGE_PERCENT 15ull    // a fade's length, percent of a half cycle
+#endif
+#ifndef UI_CARET_STEP_NS
 #define UI_CARET_STEP_NS 16000000ull   // a fade is drawn at most this often: a display period
+#endif
 
 static b64 ui_caret_cycle(void)
 {
@@ -32625,7 +32651,7 @@ static fn ui_colour_put(struct ui_colour address_to k, b64 hue, b64 saturation, 
 // The picker opened on a colour, its field the kit's (own, for the clipboard; none in the compositor), the keys not its yet.
 static b32 ui_colour_open(struct ui_colour address_to k, const struct window_row address_to own, unsigned int rgb)
 {
-        memory_zero(&k->hue, sizeof(*k) - offset_of(struct ui_colour, hue));
+        memory_zero((p8 *)k + offset_of(struct ui_colour, hue), sizeof(*k) - offset_of(struct ui_colour, hue));
         if (!ui_field_open(&k->text, own, "000000"))
                 return false;
         ui_field_focus(&k->text, false);

@@ -312,16 +312,6 @@ static p8 link_cast_take_out(link_cast_stream address_to st, bipolar ring_fd, bi
 */
 static p32 link_cast_tickets;
 
-static fn link_cast_board_ring(struct windows address_to table)
-{
-        bipolar door;
-
-        __atomic_add_fetch(&table->cast_serial, 1u, __ATOMIC_ACQ_REL);
-        door = system_open_at(AT_FDCWD, (string_address)WINDOWS_CLIP_DOOR, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-        if (door >= 0)
-                system_write_once((positive)door, "s", 1), system_close((positive)door);
-}
-
 static fn link_cast_share_open(link_cast_stream address_to st, p8 kind, string_address machine)
 {
         struct windows address_to table = windows_board_trusted();
@@ -343,7 +333,7 @@ static fn link_cast_share_open(link_cast_stream address_to st, p8 kind, string_a
                 string_copy_bounded((string_address)row->app, machine, sizeof row->app);
                 __atomic_store_n(&row->state, WINDOWS_CAST_LIVE, __ATOMIC_RELEASE);
                 st->share = at + 1, st->share_ticket = row->ticket;
-                link_cast_board_ring(table);
+                windows_cast_ring(table);
                 return;
         }
 }
@@ -359,7 +349,7 @@ static fn link_cast_share_close(link_cast_stream address_to st)
                 if (row->ticket == st->share_ticket && row->kind == WINDOWS_CAST_LINK)
                 {
                         __atomic_store_n(&row->state, WINDOWS_CAST_FREE, __ATOMIC_RELEASE);
-                        link_cast_board_ring(table);
+                        windows_cast_ring(table);
                 }
         }
         st->share = 0;
@@ -388,7 +378,7 @@ static fn link_cast_shares_clean(void)
                     (table->casts[at].ticket & 0x80000000u))
                         __atomic_store_n(&table->casts[at].state, WINDOWS_CAST_FREE, __ATOMIC_RELEASE), rang = true;
         if (rang)
-                link_cast_board_ring(table);
+                windows_cast_ring(table);
 }
 
 /* ---- the sessions ---- */
