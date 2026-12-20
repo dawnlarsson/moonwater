@@ -812,7 +812,7 @@ static void compositor_film_frame(unsigned long long when)
                                                             ((compositor.front[row] & 1u) << 30) |
                                                             (__atomic_load_n(&compositor.table->frame[row], __ATOMIC_ACQUIRE) & 0x1fffffffu);
         }
-        *(unsigned long long *)(compositor_film.buffer + 4) = when;
+        memory_copy(compositor_film.buffer + 4, &when, sizeof(when));
         compositor_film.buffer[6] = (unsigned int)w, compositor_film.buffer[7] = (unsigned int)h;
         compositor_readback_rect(compositor_film.buffer + 8, (unsigned long)w, x, y, w, h, &compositor_film.buffer[3]);
         system_write_all((int)compositor_film.fd, (const char *)compositor_film.buffer, need);
@@ -1046,10 +1046,14 @@ static int compositor_record_look_wanted(long long mtime, long long seen, long l
 static long long compositor_record_mtime(void)
 {
         unsigned char answer[256];
+        long long sec;
+        unsigned int nsec;
 
         if (compositor_call(syscall(statx), (positive)AT_FDCWD, (positive)COMPOSITOR_RECORD_DIR, 0, 0x40, (positive)answer, 0) < 0)
                 return 0;
-        return *(long long *)(answer + 112) * 1000000000ll + *(unsigned int *)(answer + 120);
+        memory_copy(&sec, answer + 112, sizeof(sec));
+        memory_copy(&nsec, answer + 120, sizeof(nsec));
+        return sec * 1000000000ll + nsec;
 }
 
 // Consume a command file under COMPOSITOR_RECORD_DIR: returns -1 if absent, else count of non-negative decimal numbers parsed (0..max_values).

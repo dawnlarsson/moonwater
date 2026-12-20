@@ -2196,14 +2196,17 @@ struct canvas_ext_import
 static void canvas_ext_fd_ident(long fd, unsigned long *dev, unsigned long *ino)
 {
         unsigned char info[256];
+        unsigned int dev_maj, dev_min;
 
         *dev = 0, *ino = 0;
         if (fd < 0)
                 return;
         if (compositor_call(syscall(statx), (positive)fd, (positive)"", 0x1000, 0x7ff, (positive)info, 0) < 0)
                 return;
-        *ino = *(unsigned long *)(info + 32);
-        *dev = (((unsigned long)*(unsigned int *)(info + 136)) << 32) | *(unsigned int *)(info + 140);
+        memory_copy(ino, info + 32, sizeof(*ino));
+        memory_copy(&dev_maj, info + 136, sizeof(dev_maj));
+        memory_copy(&dev_min, info + 140, sizeof(dev_min));
+        *dev = (((unsigned long)dev_maj) << 32) | dev_min;
 }
 
 static positive canvas_ext_import_live(positive va, unsigned int epoch)

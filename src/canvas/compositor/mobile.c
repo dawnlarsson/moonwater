@@ -487,13 +487,6 @@ static void compositor_mobile_damage(void)
                 compositor_damage(s[0], s[1], s[2], s[3]);
 }
 
-static int compositor_mobile_scale(void)
-{
-        int scale = compositor_output_scale(compositor.scenes.screen);
-
-        return scale > 0 ? scale : compositor.scale;
-}
-
 // A spring of the kit's a step toward goal over the time since its last step, in steps of a millisecond at the kit's pace (as the
 // overview's, compositor_scenes_step); at the goal at once with motion reduced. Answers whether it moved.
 static int compositor_mobile_spring(b64 *pos, b64 *speed, positive *stepped, b64 goal, positive now)
@@ -1289,7 +1282,7 @@ static unsigned int compositor_mobile_frames(struct compositor_frame *frames, un
 {
         struct compositor_mobile_switch *sw = &compositor_mobile_switch;
         unsigned int start = at, n = sw->leaving ? (unsigned int)sw->leave_count : compositor.scenes.windows, *order = sw->order, k = 0;
-        int s[4], clip[4], scale = compositor_mobile_scale(), top = sw->leaving ? sw->target : sw->anchor, lifted = sw->leaving ? COMPOSITOR_NONE : sw->lift_row;
+        int s[4], clip[4], scale = compositor_scenes_scale(), top = sw->leaving ? sw->target : sw->anchor, lifted = sw->leaving ? COMPOSITOR_NONE : sw->lift_row;
         b64 dim = compositor_mobile_dim(), h = sw->leave >= COMPOSITOR_SCENES_FULL ? UI_ONE : sw->leave / 1000;
         unsigned int filler = n ? (unsigned int)(sw->leaving ? sw->leave_row[0] : compositor.scenes.row[0]) : 0;
 
@@ -1349,7 +1342,7 @@ static int compositor_mobile_drew(int row)
 {
         struct compositor_mobile_switch *sw = &compositor_mobile_switch;
         int app = row >= 0 && row < COMPOSITOR_ROWS && compositor_owner[row] > 0 ? compositor_owner[row] - 1 : row, i = compositor_mobile_index(app), r[4];
-        int line = 2 * compositor_line_px(compositor_mobile_scale());
+        int line = 2 * compositor_line_px(compositor_scenes_scale());
 
         if (!compositor_scenes_shown() || row < 0 || row >= COMPOSITOR_ROWS)
                 return 0;

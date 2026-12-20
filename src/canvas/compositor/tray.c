@@ -104,15 +104,23 @@ static p8 *compositor_tray_slurp(const char *path, unsigned long most, unsigned 
         }
         memory_zero(facts, sizeof facts);
         // statx: uid at 20, mode at 28, inode at 32, size at 40, the change's seconds at 112 and nanoseconds at 120
-        if (system_stat_at(handle, (string_address) "", AT_EMPTY_PATH, 0x7ff, facts) < 0 || (*(unsigned short *)(facts + 28) & 0170000u) != 0100000u ||
-            *(unsigned int *)(facts + 20) != 0 || (*(unsigned short *)(facts + 28) & 022u))
         {
-                system_close(handle);
-                *same = 0, identity[0] = identity[1] = identity[2] = 0;
-                return null;
+                unsigned int uid = 0, nsec = 0;
+                unsigned short mode = 0;
+                int ok = system_stat_at(handle, (string_address) "", AT_EMPTY_PATH, 0x7ff, facts) >= 0;
+
+                memory_copy(&uid, facts + 20, sizeof uid);
+                memory_copy(&mode, facts + 28, sizeof mode);
+                if (!ok || (mode & 0170000u) != 0100000u || uid != 0 || (mode & 022u))
+                {
+                        system_close(handle);
+                        *same = 0, identity[0] = identity[1] = identity[2] = 0;
+                        return null;
+                }
+                memory_copy(&now[0], facts + 32, 8), memory_copy(&now[1], facts + 40, 8), memory_copy(&now[2], facts + 112, 8);
+                memory_copy(&nsec, facts + 120, sizeof nsec);
+                now[2] = now[2] * 1000000000ull + nsec;
         }
-        memory_copy(&now[0], facts + 32, 8), memory_copy(&now[1], facts + 40, 8), memory_copy(&now[2], facts + 112, 8);
-        now[2] = now[2] * 1000000000ull + *(unsigned int *)(facts + 120);
         *same = now[0] == identity[0] && now[1] == identity[1] && now[2] == identity[2];
         identity[0] = now[0], identity[1] = now[1], identity[2] = now[2];
         size = (unsigned long)now[1];

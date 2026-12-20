@@ -684,8 +684,14 @@ static unsigned char *sessionbus_icon_read(long root, const char *path, long *le
                 return null;
         memory_zero(facts, sizeof facts);
         // statx's mode at 28 and size at 40 of its fixed record
-        if (system_stat_at(found, (string_address) "", AT_EMPTY_PATH, 0x203, facts) >= 0 && (*(unsigned short *)(facts + 28) & 0170000u) == 0100000u)
-                memory_copy(&size, facts + 40, sizeof size);
+        if (system_stat_at(found, (string_address) "", AT_EMPTY_PATH, 0x203, facts) >= 0)
+        {
+                unsigned short mode;
+
+                memory_copy(&mode, facts + 28, sizeof mode);
+                if ((mode & 0170000u) == 0100000u)
+                        memory_copy(&size, facts + 40, sizeof size);
+        }
         if (size >= 8 && size <= SESSIONBUS_ICON_MOST)
         {
                 positive n = 14;

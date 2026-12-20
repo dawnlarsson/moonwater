@@ -1627,9 +1627,8 @@ static void compositor_volume_step(int step, int toggle)
         compositor_volume_tell(percent != compositor_volume.percent ? percent : -1, muted != compositor_volume.muted ? muted : -1);
         if (percent != compositor_volume.percent)
         {
-                int at = 0;
+                int at = (int)positive_into_string((string_address)text, (positive)percent);
 
-                at = (int)positive_into_string((string_address)text, (positive)percent);
                 text[at++] = '\n', text[at] = 0;
                 compositor_volume_write(compositor_volume_path[1], text);
         }

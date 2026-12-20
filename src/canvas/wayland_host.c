@@ -185,7 +185,14 @@ static void *compositor_wl_reserve(void *context, long *bytes)
 
                 memory_zero(info, sizeof info);
                 if (compositor_call(syscall(sysinfo), (positive)info, 0, 0, 0, 0, 0) == 0)
-                        memory = *(unsigned long *)(info + 32) * (*(unsigned int *)(info + 104) ? *(unsigned int *)(info + 104) : 1);
+                {
+                        unsigned long totalram;
+                        unsigned int mem_unit;
+
+                        memory_copy(&totalram, info + 32, sizeof totalram);
+                        memory_copy(&mem_unit, info + 104, sizeof mem_unit);
+                        memory = totalram * (mem_unit ? mem_unit : 1);
+                }
                 if (!memory)
                         memory = 1ul << 34;
         }
@@ -379,7 +386,7 @@ static void *compositor_wl_map(void *context, long fd, long size)
         if (got < 0)
                 return 0;
         mode = (unsigned int)info[28] | (unsigned int)info[29] << 8;
-        length = *(unsigned long *)(info + 40);
+        memory_copy(&length, info + 40, sizeof length);
         if ((mode & 0170000) != 0100000 || length < (unsigned long)size || !compositor_wl_memory_file(fd))
                 return 0;
         got = compositor_call(syscall(mmap), 0, (positive)size, 1, 1, (positive)fd, 0);
@@ -599,7 +606,8 @@ static int compositor_wl_asked(long client)
         memory_zero(info, sizeof info);
         if (compositor_call(syscall(statx), (positive)AT_FDCWD, (positive)windows_asked_dir, 0x100, 0x3, (positive)info, 0) < 0)
                 return 0;
-        owner = *(unsigned int *)(info + 20), mode = (unsigned int)info[28] | (unsigned int)info[29] << 8;
+        memory_copy(&owner, info + 20, sizeof owner);
+        mode = (unsigned int)info[28] | (unsigned int)info[29] << 8;
         if ((mode & 0170000) != 0040000 || (mode & 077) || (owner != 0 && owner != uid))
                 return 0;
         for (unsigned int depth = 0; pid > 1 && depth < 64; depth++)
@@ -1977,7 +1985,13 @@ static int compositor_wl_tiled_now(void)
                 compositor_wl.tiled_node = 0;
                 // AT_EMPTY_PATH, STATX_BASIC_STATS: the card's node's device (stx_rdev_major at 128, stx_rdev_minor at 132).
                 if (gpu.fd >= 0 && compositor_call(syscall(statx), (positive)gpu.fd, (positive)"", 0x1000, 0x7ff, (positive)info, 0) >= 0)
-                        compositor_wl.tiled_node = canvas_drm_makedev(*(unsigned int *)(info + 128), *(unsigned int *)(info + 132)) == compositor_wl.render;
+                {
+                        unsigned int maj, min;
+
+                        memory_copy(&maj, info + 128, sizeof maj);
+                        memory_copy(&min, info + 132, sizeof min);
+                        compositor_wl.tiled_node = canvas_drm_makedev(maj, min) == compositor_wl.render;
+                }
                 compositor_wl.tiled_node_epoch = (int)gpu_epoch + 1;
         }
         return compositor_wl.tiled_node;
@@ -5096,12 +5110,13 @@ static void compositor_wl_start(void)
         {
                 unsigned char sev[64];
                 int tid = (int)compositor_call(syscall(gettid), 0, 0, 0, 0, 0, 0);
+                int signo = COMPOSITOR_WL_SIGALRM, notify = 4; // sigev_signo, SIGEV_THREAD_ID
                 int timer_id = 0;
 
                 memory_zero(sev, sizeof sev);
-                *(int *)(sev + 8) = COMPOSITOR_WL_SIGALRM; // sigev_signo
-                *(int *)(sev + 12) = 4;                    // SIGEV_THREAD_ID
-                *(int *)(sev + 16) = tid;                  // _sigev_un._tid
+                memory_copy(sev + 8, &signo, sizeof signo);
+                memory_copy(sev + 12, &notify, sizeof notify);
+                memory_copy(sev + 16, &tid, sizeof tid); // _sigev_un._tid
                 compositor_wl.sync_timer_ok =
                     compositor_call(syscall(timer_create), 1 /* CLOCK_MONOTONIC */, (positive)sev, (positive)&timer_id, 0, 0, 0) == 0;
                 compositor_wl.sync_timer = timer_id;
@@ -5705,20 +5720,28 @@ static void compositor_wl_read(long slot)
                 for (unsigned char *at = (unsigned char *)control, *cmsg_end = (unsigned char *)control + (message[5] <= sizeof control ? message[5] : sizeof control);
                      at + 16 <= cmsg_end;)
                 {
-                        unsigned long length = *(unsigned long *)at;
-                        int level = *(int *)(at + 8), type = *(int *)(at + 12);
+                        unsigned long length;
+                        int level, type;
 
+                        memory_copy(&length, at, sizeof length);
+                        memory_copy(&level, at + 8, sizeof level);
+                        memory_copy(&type, at + 12, sizeof type);
                         if (length < 16 || length > (unsigned long)(cmsg_end - at))
                                 break;
                         if (level == 1 && type == 1)
                                 for (unsigned long item = 16; item + 4 <= length; item += 4)
+                                {
+                                        int got_fd;
+
+                                        memory_copy(&got_fd, at + item, sizeof got_fd);
                                         if (count < WAYLAND_FDS)
-                                                fds[count++] = *(int *)(at + item);
+                                                fds[count++] = got_fd;
                                         else
                                         {
-                                                system_close(*(int *)(at + item));
+                                                system_close(got_fd);
                                                 excess = 1;
                                         }
+                                }
                         at += (length + 7) & ~7ul;
                 }
                 // A descriptor numbered in the compositor's own share of the table: the clients' share is full, and this client is the one

@@ -2800,11 +2800,14 @@ static unsigned long canvas_drm_makedev(unsigned long major, unsigned long minor
 static unsigned long canvas_drm_node_dev(const char *path)
 {
         unsigned char st[256];
+        unsigned int maj, min;
 
         memory_zero(st, sizeof(st));
         if (compositor_call(syscall(statx), (positive)AT_FDCWD, (positive)path, 0x100, 0x7ff, (positive)st, 0) < 0) // AT_SYMLINK_NOFOLLOW
                 return 0;
-        return canvas_drm_makedev(*(unsigned int *)(st + 128), *(unsigned int *)(st + 132));
+        memory_copy(&maj, st + 128, sizeof(maj));
+        memory_copy(&min, st + 132, sizeof(min));
+        return canvas_drm_makedev(maj, min);
 }
 
 struct canvas_drm_render
@@ -2839,10 +2842,19 @@ static int canvas_drm_render_classify(const char *path, unsigned long prev_dev, 
         if (fd < 0)
                 return 0;
         memory_zero(st, sizeof(st));
-        if (compositor_call(syscall(statx), (positive)fd, (positive)"", 0x1000, 0x7ff, (positive)st, 0) < 0 ||
-            (*(unsigned short *)(st + 28) & 0170000u) != 0020000u)
+        if (compositor_call(syscall(statx), (positive)fd, (positive)"", 0x1000, 0x7ff, (positive)st, 0) < 0)
                 return system_close((int)fd), 0;
-        dev = canvas_drm_makedev(*(unsigned int *)(st + 128), *(unsigned int *)(st + 132));
+        {
+                unsigned short mode;
+                unsigned int maj, min;
+
+                memory_copy(&mode, st + 28, sizeof(mode));
+                if ((mode & 0170000u) != 0020000u)
+                        return system_close((int)fd), 0;
+                memory_copy(&maj, st + 128, sizeof(maj));
+                memory_copy(&min, st + 132, sizeof(min));
+                dev = canvas_drm_makedev(maj, min);
+        }
         if (!dev)
                 return system_close((int)fd), 0;
         out->dev = dev;
@@ -2898,7 +2910,10 @@ static unsigned long canvas_drm_render_probe(int card_fd, unsigned long prev_dev
 
                 if (compositor_call(syscall(statx), (positive)card_fd, (positive)"", 0x1000, 0x7ff, (positive)st, 0) >= 0)
                 {
-                        unsigned int maj = *(unsigned int *)(st + 128), min = *(unsigned int *)(st + 132);
+                        unsigned int maj, min;
+
+                        memory_copy(&maj, st + 128, sizeof(maj));
+                        memory_copy(&min, st + 132, sizeof(min));
 
                         for (unsigned int num = 128; num < 192; num++)
                         {
@@ -3211,13 +3226,16 @@ static int compositor_card_alive(void)
 static unsigned long compositor_card_rdev(int card)
 {
         unsigned char st[256];
+        unsigned int maj, min;
 
         if (card < 0)
                 return 0;
         memory_zero(st, sizeof(st));
         if (compositor_call(syscall(statx), (positive)card, (positive) "", 0x1000, 0x7ff, (positive)st, 0) < 0) // AT_EMPTY_PATH
                 return 0;
-        return canvas_drm_makedev(*(unsigned int *)(st + 128), *(unsigned int *)(st + 132));
+        memory_copy(&maj, st + 128, sizeof(maj));
+        memory_copy(&min, st + 132, sizeof(min));
+        return canvas_drm_makedev(maj, min);
 }
 
 // The framebuffers made of clients' buffers, kept or waiting to be taken off: given back to the card they were made on.

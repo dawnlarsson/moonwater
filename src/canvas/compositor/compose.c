@@ -972,11 +972,10 @@ static void compositor_close_draw(const struct compositor_target *t, const struc
 static void compositor_blit_scaled_blend(const struct compositor_target *t, const struct compositor_frame *frame)
 {
         int x = frame->x, y = frame->y, width = frame->width, height = frame->height;
-        int x1, y1, x2, y2, w;
+        int x1, y1, x2, y2;
 
         if (width <= 0 || height <= 0 || frame->source_w <= 0 || frame->source_h <= 0 || !target_clip(t, x, y, width, height, &x1, &y1, &x2, &y2))
                 return;
-        w = x2 - x1;
         if (frame->blend != 2)
                 compositor_reading(t);
         {
@@ -2407,19 +2406,20 @@ HOT static void compositor_mix_run(unsigned int *restrict pixels, long count, un
 static void compositor_draw_ring(const struct compositor_target *cell, const struct compositor_frame *f, int r)
 {
         int ox, oy, ow, oh, line, ri, x = f->x, y = f->y, w = f->width, h = f->height;
-        int rects[8][4];
 
         compositor_outline(f, &ox, &oy, &ow, &oh);
         line = x - ox;
         ri = r > line ? r - line : 0;
-        int top[4] = {ox, oy, ow, y - oy}, bottom[4] = {ox, y + h, ow, oy + oh - (y + h)}, left[4] = {ox, y, x - ox, h},
-            right[4] = {x + w, y, ox + ow - (x + w), h};
-        memory_copy(rects[0], top, sizeof(top));
-        memory_copy(rects[1], bottom, sizeof(bottom));
-        memory_copy(rects[2], left, sizeof(left));
-        memory_copy(rects[3], right, sizeof(right));
-        int corners[4][4] = {{x, y, ri, ri}, {x + w - ri, y, ri, ri}, {x, y + h - ri, ri, ri}, {x + w - ri, y + h - ri, ri, ri}};
-        memory_copy(rects[4], corners, sizeof(corners));
+        int rects[8][4] = {
+                {ox, oy, ow, y - oy},
+                {ox, y + h, ow, oy + oh - (y + h)},
+                {ox, y, x - ox, h},
+                {x + w, y, ox + ow - (x + w), h},
+                {x, y, ri, ri},
+                {x + w - ri, y, ri, ri},
+                {x, y + h - ri, ri, ri},
+                {x + w - ri, y + h - ri, ri, ri},
+        };
         for (int at = 0; at < 8; at++)
         {
                 struct compositor_target part;
@@ -2534,9 +2534,11 @@ struct canvas_cpu_tint_ctx
 
 static void canvas_cpu_tint_cut(const struct canvas_cpu_tint_ctx *c, int py, int x2, int *hide_from, int *hide_to)
 {
-        int out[2];
+        int out[2], rect[4];
 
-        splan_cpu_tint_cut(c->owner ? &c->owner->x : 0, c->ri, py, x2, out);
+        if (c->owner)
+                rect[0] = c->owner->x, rect[1] = c->owner->y, rect[2] = c->owner->width, rect[3] = c->owner->height;
+        splan_cpu_tint_cut(c->owner ? rect : 0, c->ri, py, x2, out);
         *hide_from = out[0];
         *hide_to = out[1];
 }
@@ -3822,7 +3824,12 @@ static int canvas_ext_xform_blit(const struct canvas_ext_blit *b, int out_box[4]
                                         px = canvas_ext_yuv_rgb(yv, u, v);
                                 }
                                 else
-                                        px = canvas_ext_pixel_argb(*(const unsigned int *)(b->pixels + (unsigned long)by * b->stride + (unsigned long)bx * 4), b->fourcc);
+                                {
+                                        unsigned int raw;
+
+                                        memory_copy(&raw, b->pixels + (unsigned long)by * b->stride + (unsigned long)bx * 4, sizeof(raw));
+                                        px = canvas_ext_pixel_argb(raw, b->fourcc);
+                                }
                                 dst[ox] = b->blend ? canvas_ext_over(px, dst[ox]) : px;
                         }
                 }

@@ -1623,7 +1623,14 @@ static struct wayland_rect wayland_rect_bounds(const struct wayland_rect *rects,
 
 static long wayland_rect_sub(struct wayland_rect b, struct wayland_rect sub, struct wayland_rect out[4])
 {
-        return wl_rect_sub(&b.x, &sub.x, &out[0].x);
+        long ba[4] = {b.x, b.y, b.width, b.height};
+        long sa[4] = {sub.x, sub.y, sub.width, sub.height};
+        long oa[16];
+        long n = wl_rect_sub(ba, sa, oa);
+
+        for (long i = 0; i < n; i++)
+                out[i] = (struct wayland_rect){oa[i * 4], oa[i * 4 + 1], oa[i * 4 + 2], oa[i * 4 + 3]};
+        return n;
 }
 
 static void wayland_window_rect(struct wayland_client *c, struct wayland_surface *root, long width, long height, long scale120,
