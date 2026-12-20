@@ -26,6 +26,19 @@ enum { WINDOW_KEY_SHIFT = 2u, WINDOW_KEY_CONTROL = 4u, WINDOW_KEY_ALT = 8u, WIND
 # pragma GCC diagnostic push
 # pragma GCC diagnostic ignored "-Wunused-function"
 #endif
+typedef unsigned char p8;
+static size_t positive_into_string(p8 *into, unsigned long value)
+{
+        char tmp[24];
+        size_t n = 0;
+
+        do
+                tmp[n++] = (char)('0' + (value % 10u));
+        while (value /= 10u);
+        for (size_t i = 0; i < n; i++)
+                into[i] = (p8)tmp[n - 1 - i];
+        return n;
+}
 #include "../src/canvas/compositor/keymap.c"
 #if defined(__clang__)
 # pragma clang diagnostic pop

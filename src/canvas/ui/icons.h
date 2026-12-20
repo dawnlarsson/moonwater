@@ -63,23 +63,35 @@ static inline int icons_lay(const int room[4], int cell_w, int cell_h, int gap, 
 
 /*
         The cell of the room's grid a point is in, its column and row at cell[0] and cell[1]: matches icons_cell_place's
-        even distribution across the full desktop room so all four corners snap cleanly.
+        even distribution across the full desktop room so every pixel of a cell maps to that cell and gaps split evenly.
 */
+static inline int icons_axis_at(long u, int cell, int n, long span)
+{
+        long k, lo, hi;
+
+        if (n <= 1 || span <= 0 || u <= 0)
+                return 0;
+        if (u >= span)
+                return n - 1;
+        k = (u * (n - 1)) / span;
+        lo = (span * k) / (n - 1);
+        hi = (span * (k + 1)) / (n - 1);
+        return (int)(u < (lo + cell + hi) / 2 ? k : k + 1);
+}
+
 static inline int icons_cell_at(const int room[4], int cell_w, int cell_h, int gap, int margin, int rtl, int x, int y, int *cell)
 {
         int rows = icons_rows(room, cell_h, gap, margin), columns = icons_columns(room, cell_w, gap, margin);
         long span_x = (long)room[2] - 2l * margin - cell_w;
         long span_y = (long)room[3] - 2l * margin - cell_h;
-        long along, down, column, row;
+        long along, down;
 
         if (rows <= 0 || columns <= 0 || x < room[0] || y < room[1] || (long)x >= (long)room[0] + room[2] || (long)y >= (long)room[1] + room[3])
                 return 0;
-        along = rtl ? (long)x - ((long)room[0] + margin + cell_w / 2) : ((long)room[0] + room[2] - margin - cell_w / 2) - x;
-        down = (long)y - ((long)room[1] + margin + cell_h / 2);
-        column = columns > 1 && span_x > 0 ? (along * (columns - 1) + span_x / 2) / span_x : 0;
-        row = rows > 1 && span_y > 0 ? (down * (rows - 1) + span_y / 2) / span_y : 0;
-        cell[0] = (int)(column < 0 ? 0 : column >= columns ? columns - 1 : column);
-        cell[1] = (int)(row < 0 ? 0 : row >= rows ? rows - 1 : row);
+        along = rtl ? (long)x - ((long)room[0] + margin) : ((long)room[0] + room[2] - margin - 1) - (long)x;
+        down = (long)y - ((long)room[1] + margin);
+        cell[0] = icons_axis_at(along, cell_w, columns, span_x);
+        cell[1] = icons_axis_at(down, cell_h, rows, span_y);
         return 1;
 }
 

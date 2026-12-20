@@ -99,12 +99,14 @@ static void check_lay(void)
         // The first icon at the top of the room at the edge the language starts from; the next under it; the column after beside it.
         {
                 const int room[4] = {0, 0, 1920, 1032};
-                int rows = icons_rows(room, 84, 8, 16), laid = icons_lay(room, 96, 84, 8, 16, 0, rows + 1, place);
+                int rows = icons_rows(room, 84, 8, 16), cols = icons_columns(room, 96, 8, 16), laid = icons_lay(room, 96, 84, 8, 16, 0, rows + 1, place);
 
                 check("lay: the first icon is at the top right, margin in", laid == rows + 1 && place[0] == 1920 - 16 - 96 && place[1] == 16);
-                check("lay: the second is under the first, a gap down", place[2] == place[0] && place[3] == 16 + 84 + 8);
+                check("lay: the second is under the first, distributed margin to margin",
+                      place[2] == place[0] && place[3] == 16 + (1032 - 32 - 84) / (rows - 1) && place[2 * (rows - 1) + 1] == 1032 - 16 - 84);
                 check("lay: a column is as many as fit whole above the taskbar", rows == (1032 - 32 + 8) / (84 + 8) && 16 + rows * 92 - 8 <= 1032 - 16);
-                check("lay: the icon after a full column starts the next one, to its left", place[2 * rows] == place[0] - 104 && place[2 * rows + 1] == 16);
+                check("lay: the icon after a full column starts the next one, to its left",
+                      place[2 * rows] == place[0] - (1920 - 32 - 96) / (cols - 1) && place[2 * rows + 1] == 16);
                 laid = icons_lay(room, 96, 84, 8, 16, 1, 2, place);
                 check("lay: reading from the right, the first icon is at the top left", laid == 2 && place[0] == 16 && place[1] == 16 && place[2] == 16);
         }
@@ -178,8 +180,8 @@ static void check_hit_and_box(void)
                 all &= inside(cell, box);
         }
         check("box: holds every laid icon", all);
-        check("box: is no larger than they are: two columns, the second one icon short of full",
-              box[0] == place[2 * (laid - 1)] && box[1] == 16 && box[0] + box[2] == 1920 - 16 && box[3] == rows * 92 - 8 && laid == 2 * rows - (2 * rows - 30));
+        check("box: is no larger than they are: full columns spanning margin to margin",
+              box[0] == place[2 * (laid - 1)] && box[1] == 16 && box[0] + box[2] == 1920 - 16 && box[3] == 1032 - 32 && laid == 30 && rows == 10);
         icons_box(place, 0, 96, 84, box);
         check("box: of none is empty", box[2] == 0 && box[3] == 0);
 }

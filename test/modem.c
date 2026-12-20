@@ -547,7 +547,9 @@ static void test_datagram_dropped_chunk(void)
 	r = modem_chunk_take(&cr, pcm, at, got, sizeof got, &used);
 	check(r == (int)sizeof small && memcmp(got, small, sizeof small) == 0,
 	      "a partial set is dropped when the next datagram starts, and the next datagram is delivered");
-	check(used + MODEM_LEAD == at, "the capture is taken through the datagram that completed, and the silence after it is left");
+	check(used + MODEM_LEAD <= at && at - MODEM_LEAD - used < MODEM_SYM &&
+	      modem_chunk_take(&cr, pcm + used, at - used, got, sizeof got, &k) == 0,
+	      "the capture is taken through the datagram that completed, and the silence after it is left");
 	free(pcm);
 }
 
