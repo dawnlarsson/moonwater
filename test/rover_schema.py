@@ -42,6 +42,9 @@ SOURCES = ['kernel', 'runner', 'desktop']
 CLASSES = ['any', 'lower-only', 'deliberate']
 KEY_RENAMES = {'poweroff': 'key power', 'sleep': 'key sleep', 'reset': 'key reset',
                'ctrl_alt_delete': 'key ctrl-alt-delete'}
+# Kernel bind-only hold slots that occupy a spark_bind_event_name entry past id 22
+# without being posted as rover events (rover id 23 is permanently "key down").
+BIND_ONLY_EVENTS = {'power hold'}
 
 # The C spelling of an integer argument, as the routine's own prototype names it, and the cast that hands it over.
 INTEGERS = {'positive', 'bipolar', 'p8', 'b8', 'p16', 'b16', 'p32', 'b32', 'p64', 'b64', 'bool', 'int',
@@ -192,7 +195,8 @@ def kernel_events():
     count = int(re.search(r'#define SPARK_BIND_EVENTS (\d+)u', text).group(1))
     if len(names) != count:
         fail('spark has %d event names for %d events' % (len(names), count))
-    return [(at + 1, KEY_RENAMES.get(name, name.replace('_', ' ')), 0, []) for at, name in enumerate(names)]
+    return [(at + 1, KEY_RENAMES.get(name, name.replace('_', ' ')), 0, [])
+            for at, name in enumerate(names) if name not in BIND_ONLY_EVENTS]
 
 
 def strip_comments(text):

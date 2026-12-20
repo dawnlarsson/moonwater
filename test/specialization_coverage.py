@@ -411,7 +411,7 @@ cover('folds_already', 'count', 'resample_polyphase2_f32',
       'the mixing core hands it the frames a period asks for (the sink\'s block, 16 to 512) and the table\'s taps and phases, '
       'which the two sample rates of a stream set at run time; a literal count would remove one compare from a stream of '
       'a thousand multiply-adds')
-cover('folds_already', 'count', 'resample_polyphase2_f32_rows',
+cover('folds_already', 'count', 'resample_polyphase2_f32_rows resample_polyphase2_f32_rows_f64',
       'the mixing core hands it the frames a period asks for (the sink\'s block, 16 to 512) and the table\'s taps and phases, '
       'which the two sample rates of a stream set at run time; a literal count would remove one compare from a stream of '
       'a thousand multiply-adds')
@@ -1048,6 +1048,15 @@ cover('nothing_to_fold', None, 'zstd_huffman_cells',
 cover('folds_already', 'limit', 'huffman_lengths',
       'the limit only matters on the rare path that splits codes; the sort '
       'and joins do not depend on it')
+cover('folds_already', 'log', '''
+entropy_normalize entropy_cost
+entropy_ans_decode_table entropy_ans_encode_table
+entropy_prefix_decode_table entropy_prefix_encode_table
+''', 'table log and symbol counts come from each block at run time; folding log settles shift widths once per table build while per-symbol and per-cell loops dominate')
+cover('folds_already', 'count', '''
+entropy_ans_encode entropy_ans_decode
+entropy_prefix_encode entropy_prefix_decode
+''', 'symbol stream counts and entropy_code tables are runtime block slices; no caller in this tree passes a literal')
 cover('nothing_to_fold', None, 'zstd_dfast_parse',
       'a pointer to a job: the window, the two tables and the output arrays, all run-time data')
 cover('nothing_to_fold', None, 'zstd_fast_parse',

@@ -72,6 +72,8 @@ CUTS = [
      "the screens one desktop spans: a point and a window kept on them, the snap's rules, a screen's cells"),
     ('compositor.c', 'compositor_predict_px',
      "the kernel's DRM and evdev interface and the compositor's own state"),
+    ('pacing_rows.asm.c', 'prows_next',
+     'compositor row-bitset, atomic door-pop, and vblank/pacing primitives in assembly'),
     ('damage.c', 'compositor_area',
      "what changed: rectangles and damage, landings and glides, the snap preview's state, a row's pixels and runs, the frames and the bands"),
     ('glass.c', 'compositor_glass_reach',
@@ -88,8 +90,24 @@ CUTS = [
      'the session: a machine that slept, the settings read and published, the input devices found, the doors and their threads'),
     ('manage.c', 'compositor_stack_remove',
      'the windows: the stack and the keys, grips and dividers, tiles and the grid, places, a row taken and let go, the keyboard on the screen, the clipboard, popups'),
+    ('scenes.c', 'compositor_scenes_fit',
+     "the Scenes overview's layout: a Scene's windows in a grid (no overlap), the strip of Scene cards, the hit test"),
+    ('mobile.c', 'compositor_mobile_safe_of',
+     "mobile mode: every app a fullscreen Scene in the safe area, the status bar, the screens at their density's scale"),
+    ('wallpaper.c', 'compositor_wallpaper_draw',
+     "each Scene's wallpaper: its word kept and asked for, the miniatures of the words, the editor over a Scene"),
     ('input.c', 'compositor_latency',
      "what a person does: the keys and the chords, the volume, the hand's motion and buttons, the prediction, the wheel and the pad, the marks and touch"),
+    ('iio.c', 'compositor_iio_read',
+     'the IIO sensors read as sysfs gives them: the accelerometer, the ambient light, the proximity, and the directory walk'),
+    ('sensors.c', 'compositor_sensors_step',
+     'what the sensors do to the built-in screen: turned by the device in mobile mode, the backlight by the light'),
+    ('access.c', 'compositor_access_step',
+     'the desktop with no mouse to hand: a controller (and next a switch, the keys as a pointer, dwell) as the pointer and the actions'),
+    ('tray.c', 'compositor_tray_look',
+     "the tray: the bus's StatusNotifierItems and the X11 icons, their pictures, places, presses and menus"),
+    ('cast.c', 'compositor_cast_present',
+     "the capture engine's video: the shares' rings, made when the person picks and composed into at the presents"),
     ('compositor.c', 'compositor_table_memfd',
      'the table and its doors, the signals and uevents, a headless screen, the options, the startup and the loop'),
 ]
@@ -470,10 +488,13 @@ def check_now():
     there = sorted(path.name for path in (ROOT / PARTS).glob('*.c'))
     if named != order:
         raise Refused('%s includes %s, not the parts of the cut list in its order (%s)' % (SOURCE, ' '.join(named), ' '.join(order)))
-    if sorted(named) != there:
+    parts = {name: (ROOT / PARTS / name).read_text() for name in named if (ROOT / PARTS / name).is_file()}
+    missing = [name for name in named if name not in there]
+    extra = [name for name in there if name not in named]
+    orphan = [name for name in extra if not name.endswith('.asm.c') or not any(name in body for body in parts.values())]
+    if missing or orphan:
         raise Refused('%s holds %s, and %s includes %s' % (PARTS, ' '.join(there), SOURCE, ' '.join(named)))
     say('%s includes the %d parts there are, each once, in the cut list\'s order' % (SOURCE, len(named)))
-    parts = {name: (ROOT / PARTS / name).read_text() for name in named}
     flat = flatten(main, parts)
     if PART_LINE.search(flat) or any(PART_LINE.search(body) for body in parts.values()):
         raise Refused('a part includes a part: the parts put back are not one text')

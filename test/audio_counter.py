@@ -99,34 +99,42 @@ def check(out_path, in_path, fmt, report=True):
 def selftest():
     import os
     import tempfile
-    tmp = tempfile.mkdtemp()
-    whole = os.path.join(tmp, 'whole.raw')
-    frames = make(48000, 2, 'f32', os.path.join(tmp, 'in.raw'))
-    # the output a whole stream would make: the same counter as S16 (round(x * 32768))
-    data = array.array('h', [0]) * (frames * 2)
-    raw = array.array('f')
-    raw.frombytes(open(os.path.join(tmp, 'in.raw'), 'rb').read())
-    for i in range(frames * 2):
-        data[i] = int(round(raw[i] * 32768.0))
-    with open(whole, 'wb') as f:
-        f.write(data.tobytes())
-    ok_whole = check(whole, os.path.join(tmp, 'in.raw'), 'f32', report=False)
-    # the same with one frame of 4096 taken out (a drop) and one repeated (a repeat)
-    planted = os.path.join(tmp, 'planted.raw')
-    cut = array.array('h', list(data[:2 * 20000]) + list(data[2 * 20001:]))
-    with open(planted, 'wb') as f:
-        f.write(cut.tobytes())
-    ok_planted = check(planted, os.path.join(tmp, 'in.raw'), 'f32', report=False)
-    print("selftest: a whole stream passes: %s; a stream with a dropped frame fails: %s" % (ok_whole, not ok_planted))
-    return ok_whole and not ok_planted
+    with tempfile.TemporaryDirectory() as tmp:
+        whole = os.path.join(tmp, 'whole.raw')
+        frames = make(48000, 2, 'f32', os.path.join(tmp, 'in.raw'))
+        # the output a whole stream would make: the same counter as S16 (round(x * 32768))
+        data = array.array('h', [0]) * (frames * 2)
+        raw = array.array('f')
+        raw.frombytes(open(os.path.join(tmp, 'in.raw'), 'rb').read())
+        for i in range(frames * 2):
+            data[i] = int(round(raw[i] * 32768.0))
+        with open(whole, 'wb') as f:
+            f.write(data.tobytes())
+        ok_whole = check(whole, os.path.join(tmp, 'in.raw'), 'f32', report=False)
+        # the same with one frame of 4096 taken out (a drop) and one repeated (a repeat)
+        planted = os.path.join(tmp, 'planted.raw')
+        cut = array.array('h', list(data[:2 * 20000]) + list(data[2 * 20001:]))
+        with open(planted, 'wb') as f:
+            f.write(cut.tobytes())
+        ok_planted = check(planted, os.path.join(tmp, 'in.raw'), 'f32', report=False)
+        print("selftest: a whole stream passes: %s; a stream with a dropped frame fails: %s" % (ok_whole, not ok_planted))
+        return ok_whole and not ok_planted
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == 'gen':
+    cmd = sys.argv[1] if len(sys.argv) > 1 else 'selftest'
+    if cmd == 'gen':
+        if len(sys.argv) != 6:
+            sys.stderr.write('usage: audio_counter.py gen RATE SECONDS FMT IN\n')
+            sys.exit(2)
         make(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
         sys.exit(0)
-    if sys.argv[1] == 'check':
+    if cmd == 'check':
+        if len(sys.argv) != 5:
+            sys.stderr.write('usage: audio_counter.py check OUT IN FMT\n')
+            sys.exit(2)
         sys.exit(0 if check(sys.argv[2], sys.argv[3], sys.argv[4]) else 1)
-    if sys.argv[1] == 'selftest':
+    if cmd == 'selftest':
         sys.exit(0 if selftest() else 1)
+    sys.stderr.write('usage: audio_counter.py [gen RATE SECONDS FMT IN | check OUT IN FMT | selftest]\n')
     sys.exit(2)

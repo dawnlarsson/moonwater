@@ -361,6 +361,9 @@ cover('direct_benchmark', 'test/checks.c#BENCH_audiolib', 'resample_polyphase2_f
       'paired timing against the weighted routine it takes the place of for a ratio that reduces to p / q (44.1, 22.05 and 32 kHz '
       'into 48 with their 160, 320 and 3 rows, 96 and 192 kHz with one; 64 to 256 taps, 256 frames a call and 16), three tables '
       'rotating so the rows come from L2, with AVX2 and FMA and with SSE2; V and without on riscv64, NEON on arm64')
+cover('correctness_only', 'test/checks.c#CHECK_audiolib', 'resample_polyphase2_f32_rows_f64',
+      'double-table polyphase row resampler, verified in CHECK_audiolib against a double reference over every shape, '
+      'placement and guard page on all three machines; no isolated timing row')
 cover('direct_benchmark', 'test/checks.c#BENCH_audiolib', 'pcm_widen',
       'paired timing, with the library\'s decoder after it, against the loops of mix.c it took over (-O2, the baseline) for each of '
       'the nine kinds and the big-endian float, 512 frames of two channels and of six, with AVX2 and SSE2; V and without on '
@@ -924,6 +927,11 @@ memory_growth memory_release
 
 cover('unmeasured', None, 'file_initialize strncpy',
       'assembly entries retained by the source inventory; no focused timing claim')
+cover('unmeasured', None, '''
+entropy_ans_decode entropy_ans_decode_table entropy_ans_encode entropy_ans_encode_table
+entropy_cost entropy_normalize
+entropy_prefix_decode entropy_prefix_decode_table entropy_prefix_encode entropy_prefix_encode_table
+''', 'tANS and canonical prefix entropy kit in lib.c; no focused correctness or timing harness in test/ yet')
 
 
 # The delta pair is checked in numbers.c's part of CHECK_codec, which is not the section's first block, so the row
