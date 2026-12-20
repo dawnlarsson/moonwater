@@ -6169,9 +6169,9 @@ static struct link_keys address_to link_keys_for(p32 index,
         return null;
 }
 
-static fn link_session_end(struct link_session address_to s, p8 tell)
+static fn link_session_end(struct link_session address_to s)
 {
-        if (tell && s->now.live)
+        if (s->now.live)
         {
                 link_session_say(s, WATERLINK_KIND_CLOSE);
                 link_session_say(s, WATERLINK_KIND_CLOSE);
@@ -6831,7 +6831,7 @@ static fn link_sessions_granted(p64 now)
                 if (!peer || (peer->flags & WATERLINK_PEER_SHUT) ||
                     (need < array_count(link_grants) &&
                      !((peer->may & policy) & link_grants[need].bit)))
-                        link_session_end(s, true);
+                        link_session_end(s);
         }
 }
 
@@ -6939,7 +6939,7 @@ static p64 link_sessions_turn(p64 now)
                         if (s->finished)
                         {
                                 if (s->now.live && s->exit_sent)
-                                        link_session_end(s, true);
+                                        link_session_end(s);
                                 link_session_close(s);
                                 continue;
                         }
@@ -7994,7 +7994,7 @@ static b32 link_serve(string_address ready_text)
         for (positive at = 0; at < link_self.sessions; at++)
                 if (link_self.session[at].used)
                 {
-                        link_session_end(link_self.session + at, true);
+                        link_session_end(link_self.session + at);
                         link_session_close(link_self.session + at);
                 }
         link_tcp_close_all();
@@ -8718,7 +8718,7 @@ static fn link_client_relay_drop(struct link_session address_to relay)
 {
         if (!relay->used)
                 return;
-        link_session_end(relay, true);
+        link_session_end(relay);
         link_session_close(relay);
 }
 
@@ -9353,14 +9353,14 @@ static b32 link_client_run(string_address name, p8 kind,
                 }
                 else if (stopped)
                 {
-                        link_session_end(s, true);
+                        link_session_end(s);
                         answer = 128 + stopped;
                         break;
                 }
 
                 if (s->refused)
                 {
-                        link_session_end(s, true);
+                        link_session_end(s);
 #if !defined(MACOS)
                         if (s->pad)
                         {
@@ -9401,7 +9401,7 @@ static b32 link_client_run(string_address name, p8 kind,
                                         what = kind == LINK_KIND_PULL
                                                        ? words[1]
                                                        : (string_address) "standard output";
-                                link_session_end(s, true);
+                                link_session_end(s);
                                 edit_terminal_restore();
                                 link_terminal_raw = false;
                                 if (broken->error != -EPIPE)
@@ -9417,14 +9417,14 @@ static b32 link_client_run(string_address name, p8 kind,
                 //      listener that started again); the sender tries again.
                 if (s->pad && (s->pad->gone || s->pad->deaf))
                 {
-                        link_session_end(s, true);
+                        link_session_end(s);
                         break;
                 }
                 //      A bench or a sync whose work is over, with its status.
                 if (s->app && s->app->done)
                 {
                         link_session_flush(s, now);
-                        link_session_end(s, true);
+                        link_session_end(s);
                         answer = s->app->status;
                         break;
                 }
@@ -9434,7 +9434,7 @@ static b32 link_client_run(string_address name, p8 kind,
                 {
                         //      Acknowledge what ended it, then say goodbye.
                         link_session_flush(s, now);
-                        link_session_end(s, true);
+                        link_session_end(s);
                         answer = s->status;
                         break;
                 }
@@ -9671,7 +9671,7 @@ static fn link_fs_close(struct link_fs_client address_to c)
                                       sizeof link_client.noise);
                 }
                 if (c->session->now.live)
-                        link_session_end(c->session, true);
+                        link_session_end(c->session);
                 c->session->fs_client = null;
                 link_session_close(c->session);
                 c->session = null;

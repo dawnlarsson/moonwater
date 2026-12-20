@@ -15653,11 +15653,8 @@ static COLD fn exec_pretty_semicolon(exec_function_text address_to made)
 
 // The here-documents a line still owes, after the line, in the order the
 // redirections named them: a newline, then each body and its delimiter.
-static COLD fn exec_pretty_flush(exec_function_text address_to made,
-                            string_address text)
+static COLD fn exec_pretty_flush(exec_function_text address_to made)
 {
-        exec_pretty_add(made, text);
-
         if (!made->pending_used)
                 return;
 
@@ -16158,7 +16155,7 @@ static COLD bool exec_pretty_braces(exec_function_text address_to made, b32 list
         exec_pretty_indent += 4;
         if (!exec_pretty_node(made, list))
                 return false;
-        exec_pretty_flush(made, "");
+        exec_pretty_flush(made);
         exec_pretty_indent -= 4;
         exec_pretty_newline(made, "}");
 
@@ -16207,7 +16204,7 @@ static COLD bool exec_pretty_list(exec_function_text address_to made, b32 first)
                 {
                         if (made->pending_used)
                         {
-                                exec_pretty_flush(made, "");
+                                exec_pretty_flush(made);
                                 exec_function_text_literal(made, " ");
                         }
                         exec_function_text_literal(made, " ");
@@ -16218,7 +16215,7 @@ static COLD bool exec_pretty_list(exec_function_text address_to made, b32 first)
                 //      A list's semicolon is not written after a line that
                 //      ended in a here-document, which has already ended it.
                 if (made->pending_used)
-                        exec_pretty_flush(made, "");
+                        exec_pretty_flush(made);
                 else
                         exec_function_text_literal(made, ";");
                 exec_function_text_literal(made, "\n");
@@ -16279,7 +16276,7 @@ static COLD bool exec_pretty_body(exec_function_text address_to made, b32 index)
                                           ? " && " : " || ");
                                 if (owed)
                                 {
-                                        exec_pretty_flush(made, "");
+                                        exec_pretty_flush(made);
                                         exec_pretty_add(made, pipeline ? "  "
                                                                        : " ");
                                 }
@@ -16302,7 +16299,7 @@ static COLD bool exec_pretty_body(exec_function_text address_to made, b32 index)
                 exec_pretty_skip++;
                 if (!exec_pretty_node(made, node->left))
                         return false;
-                exec_pretty_flush(made, "");
+                exec_pretty_flush(made);
                 exec_function_text_literal(made, " )");
                 return exec_pretty_closed(made, node);
 
@@ -16316,7 +16313,7 @@ static COLD bool exec_pretty_body(exec_function_text address_to made, b32 index)
                         return false;
                 if (made->pending_used)
                 {
-                        exec_pretty_flush(made, "");
+                        exec_pretty_flush(made);
                         exec_pretty_indented(made);
                         exec_function_text_literal(made, "then\n");
                 }
@@ -16328,7 +16325,7 @@ static COLD bool exec_pretty_body(exec_function_text address_to made, b32 index)
                 exec_pretty_indent += 4;
                 if (!exec_pretty_node(made, node->right))
                         return false;
-                exec_pretty_flush(made, "");
+                exec_pretty_flush(made);
                 exec_pretty_semicolon(made);
                 exec_pretty_indent -= 4;
 
@@ -16338,7 +16335,7 @@ static COLD bool exec_pretty_body(exec_function_text address_to made, b32 index)
                         exec_pretty_indent += 4;
                         if (!exec_pretty_node(made, node->extra))
                                 return false;
-                        exec_pretty_flush(made, "");
+                        exec_pretty_flush(made);
                         exec_pretty_semicolon(made);
                         exec_pretty_indent -= 4;
                 }
@@ -16355,7 +16352,7 @@ static COLD bool exec_pretty_body(exec_function_text address_to made, b32 index)
                         return false;
                 if (made->pending_used)
                 {
-                        exec_pretty_flush(made, "");
+                        exec_pretty_flush(made);
                         exec_pretty_indented(made);
                         exec_function_text_literal(made, "do\n");
                 }
@@ -16367,7 +16364,7 @@ static COLD bool exec_pretty_body(exec_function_text address_to made, b32 index)
                 exec_pretty_indent += 4;
                 if (!exec_pretty_node(made, node->right))
                         return false;
-                exec_pretty_flush(made, "");
+                exec_pretty_flush(made);
                 exec_pretty_semicolon(made);
                 exec_pretty_indent -= 4;
                 exec_pretty_newline(made, "done");
@@ -16399,7 +16396,7 @@ static COLD bool exec_pretty_body(exec_function_text address_to made, b32 index)
                 exec_pretty_indent += 4;
                 if (!exec_pretty_node(made, node->right))
                         return false;
-                exec_pretty_flush(made, "");
+                exec_pretty_flush(made);
                 exec_pretty_semicolon(made);
                 exec_pretty_indent -= 4;
                 exec_pretty_newline(made, "done");
@@ -16424,7 +16421,7 @@ static COLD bool exec_pretty_body(exec_function_text address_to made, b32 index)
                                 exec_pretty_indent += 4;
                                 if (!exec_pretty_node(made, item->right))
                                         return false;
-                                exec_pretty_flush(made, "");
+                                exec_pretty_flush(made);
                                 exec_pretty_indent -= 4;
                         }
 

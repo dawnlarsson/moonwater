@@ -453,15 +453,14 @@ static void ucm_peek(const struct audio_ucm *m, const struct audio_ucm_lex *lx, 
 
 /* ---- notes: what was not read, kept for the log ---- */
 
-// Keeps a message: its head, the arena text at (when at is not negative, for length bytes), and its tail. file and line say where.
-static void ucm_note(struct audio_ucm *m, const char *head, long at, long length, const char *tail, long file, long line)
+// Keeps a message: its head and the arena text at (when at is not negative, for length bytes). file and line say where.
+static void ucm_note(struct audio_ucm *m, const char *head, long at, long length, long file, long line)
 {
         long start = m->text_used;
 
         ucm_add_text(m, head, (long)string_length((string_address)head));
         if (at >= 0)
                 ucm_add_arena(m, at, length);
-        ucm_add_text(m, tail, (long)string_length((string_address)tail));
         audio_rows_fit((void **)&m->note, &m->notes_room, m->notes + 1, (long)sizeof(*m->note));
         m->note[m->notes].text = ucm_end_text(m, start);
         m->note[m->notes].file = file;
@@ -581,7 +580,7 @@ static long ucm_parse(struct audio_ucm *m, long at, long length, long file)
         root = ucm_node(m, AUDIO_UCM_BLOCK, -1, 0, 1);
         if (ucm_block(m, &lx, root, 0) < 0)
         {
-                ucm_note(m, "not read: the file does not parse, at line ", -1, 0, "", file, lx.line);
+                ucm_note(m, "not read: the file does not parse, at line ", -1, 0, file, lx.line);
                 return -1;
         }
         return root;
@@ -705,7 +704,7 @@ static long ucm_expand(struct audio_ucm *m, long at, long length, long file, lon
                         close = ucm_close(m, at + i + 2, at + length);
                 if (close < 0 || !ucm_substitute(m, at + i + 2, close - (at + i + 2), &piece, &piece_length))
                 {
-                        ucm_note(m, "not read: a substitution this reader does not know, in ", at, length, "", file, line);
+                        ucm_note(m, "not read: a substitution this reader does not know, in ", at, length, file, line);
                         return -1;
                 }
                 ucm_add_arena(m, piece, piece_length);
@@ -779,7 +778,7 @@ static long ucm_load_path(struct audio_ucm *m, const char *path, long *file, int
         if (at < 0)
         {
                 if (!quiet)
-                        ucm_note(m, "not read: the file is not there, ", *file, (long)string_length((string_address)path), "", *file, 0);
+                        ucm_note(m, "not read: the file is not there, ", *file, (long)string_length((string_address)path), *file, 0);
                 return -1;
         }
         return ucm_parse(m, at, length, *file);
@@ -897,7 +896,7 @@ static void ucm_include(struct audio_ucm *m, long dst, long block, long file, in
 {
         if (depth >= AUDIO_UCM_DEPTH)
         {
-                ucm_note(m, "not read: an Include nested too deeply, ", -1, 0, "", file, 0);
+                ucm_note(m, "not read: an Include nested too deeply, ", -1, 0, file, 0);
                 return;
         }
         for (long inc = m->node[block].first; inc >= 0; inc = m->node[inc].next)
@@ -907,7 +906,7 @@ static void ucm_include(struct audio_ucm *m, long dst, long block, long file, in
 
                 if (leaf < 0)
                 {
-                        ucm_note(m, "not read: an Include with no File", -1, 0, "", file, m->node[inc].line);
+                        ucm_note(m, "not read: an Include with no File", -1, 0, file, m->node[inc].line);
                         continue;
                 }
                 path_at = ucm_expand(m, m->node[leaf].value, m->node[leaf].value_length, file, m->node[leaf].line, &length);
@@ -915,13 +914,13 @@ static void ucm_include(struct audio_ucm *m, long dst, long block, long file, in
                         continue;
                 if (length >= 4 && memory_compare(m->text + path_at, "/lib", 4) == 0)
                 {
-                        ucm_note(m, "not read: alsa-lib's own file (boot commands and config saves), ", path_at, length, "", file, m->node[leaf].line);
+                        ucm_note(m, "not read: alsa-lib's own file (boot commands and config saves), ", path_at, length, file, m->node[leaf].line);
                         continue;
                 }
                 path[0] = 0;
                 if (ucm_cat(path, sizeof(path), AUDIO_UCM_ROOT) < 0 || ucm_cat(path, sizeof(path), (const char *)(m->text + path_at)) < 0)
                 {
-                        ucm_note(m, "not read: a path too long, ", path_at, length, "", file, m->node[leaf].line);
+                        ucm_note(m, "not read: a path too long, ", path_at, length, file, m->node[leaf].line);
                         continue;
                 }
                 fragment = ucm_load_path(m, path, &fragment_file, 0);
@@ -972,14 +971,14 @@ static void ucm_cset(struct audio_ucm *m, long at, long length, long file, long 
 
         if (length < 7 || memory_compare(m->text + at, "name='", 6) != 0)
         {
-                ucm_note(m, "not read: a cset that is not by name, ", at, length, "", file, line);
+                ucm_note(m, "not read: a cset that is not by name, ", at, length, file, line);
                 return;
         }
         while (name + name_length < at + length && m->text[name + name_length] != '\'')
                 name_length++;
         if (name_length == 0 || name_length > AUDIO_UCM_NAME || name + name_length + 1 >= at + length || m->text[name + name_length + 1] != ' ')
         {
-                ucm_note(m, "not read: a cset with no value, or a name too long, ", at, length, "", file, line);
+                ucm_note(m, "not read: a cset with no value, or a name too long, ", at, length, file, line);
                 return;
         }
         value = name + name_length + 2;
@@ -988,7 +987,7 @@ static void ucm_cset(struct audio_ucm *m, long at, long length, long file, long 
                 value_length--;
         if (value_length <= 0)
         {
-                ucm_note(m, "not read: a cset with an empty value, ", at, length, "", file, line);
+                ucm_note(m, "not read: a cset with an empty value, ", at, length, file, line);
                 return;
         }
         op.name = ucm_copy_nul(m, name, name_length);
@@ -1011,12 +1010,12 @@ static struct audio_ucm_span ucm_sequence(struct audio_ucm *m, long list, long f
 
                 if (m->node[item].key < 0)
                 {
-                        ucm_note(m, "not read: a bare text in a sequence, ", m->node[item].value, m->node[item].value_length, "", file, line);
+                        ucm_note(m, "not read: a bare text in a sequence, ", m->node[item].value, m->node[item].value_length, file, line);
                         continue;
                 }
                 if (!ucm_is(m, m->node[item].key, m->node[item].key_length, "cset"))
                 {
-                        ucm_note(m, "not run, a command this reader does not follow: ", m->node[item].key, m->node[item].key_length, "", file, line);
+                        ucm_note(m, "not run, a command this reader does not follow: ", m->node[item].key, m->node[item].key_length, file, line);
                         continue;
                 }
                 text = ucm_expand(m, m->node[item].value, m->node[item].value_length, file, line, &expanded);
@@ -1038,7 +1037,7 @@ static long ucm_pcm(struct audio_ucm *m, long at, long length, long file, long l
                 i = 3;
         else
         {
-                ucm_note(m, "not read: a PCM that is not hw:, ", at, length, "", file, line);
+                ucm_note(m, "not read: a PCM that is not hw:, ", at, length, file, line);
                 return -1;
         }
         comma = at + i;
@@ -1046,17 +1045,17 @@ static long ucm_pcm(struct audio_ucm *m, long at, long length, long file, long l
                 comma++;
         if (comma >= at + length)
         {
-                ucm_note(m, "not read: a PCM with no device number, ", at, length, "", file, line);
+                ucm_note(m, "not read: a PCM with no device number, ", at, length, file, line);
                 return -1;
         }
         if (!ucm_same(m, at + i, comma - at - i, m->id.at, m->id.length) && !ucm_same(m, at + i, comma - at - i, m->number_text.at, m->number_text.length))
         {
-                ucm_note(m, "not read: a PCM of another card, ", at, length, "", file, line);
+                ucm_note(m, "not read: a PCM of another card, ", at, length, file, line);
                 return -1;
         }
         if (ucm_number(m, comma + 1, at + length - comma - 1, &number) < 0 || number < 0)
         {
-                ucm_note(m, "not read: a PCM with no device number, ", at, length, "", file, line);
+                ucm_note(m, "not read: a PCM with no device number, ", at, length, file, line);
                 return -1;
         }
         return number;
@@ -1218,7 +1217,7 @@ static void ucm_device(struct audio_ucm *m, long node, long verb, long file)
         d.mixer = d.jack = d.volume = -1;
         if (!ucm_device_pcm(m, value, &d, file))
         {
-                ucm_note(m, "not listed, a device with no PCM of this card: ", m->node[node].key, m->node[node].key_length, "", file, m->node[node].line);
+                ucm_note(m, "not listed, a device with no PCM of this card: ", m->node[node].key, m->node[node].key_length, file, m->node[node].line);
                 return;
         }
         d.mixer = ucm_device_text(m, value, d.output ? "PlaybackMixerElem" : "CaptureMixerElem", file);
@@ -1286,7 +1285,7 @@ static void ucm_verb_file(struct audio_ucm *m, long verb, long file)
 
         if (leaf < 0)
         {
-                ucm_note(m, "not read: a verb with no File, named ", m->node[verb].key, m->node[verb].key_length, "", file, m->node[verb].line);
+                ucm_note(m, "not read: a verb with no File, named ", m->node[verb].key, m->node[verb].key_length, file, m->node[verb].line);
                 return;
         }
         path_at = ucm_expand(m, m->node[leaf].value, m->node[leaf].value_length, file, m->node[leaf].line, &length);
@@ -1295,7 +1294,7 @@ static void ucm_verb_file(struct audio_ucm *m, long verb, long file)
         path[0] = 0;
         if (ucm_cat(path, sizeof(path), AUDIO_UCM_ROOT) < 0 || ucm_cat(path, sizeof(path), (const char *)(m->text + path_at)) < 0)
         {
-                ucm_note(m, "not read: a path too long, ", path_at, length, "", file, m->node[leaf].line);
+                ucm_note(m, "not read: a path too long, ", path_at, length, file, m->node[leaf].line);
                 return;
         }
         root = ucm_load_path(m, path, &verb_file, 0);
@@ -1331,7 +1330,7 @@ static long ucm_read_card(struct audio_ucm *m, const char *path, int quiet)
         syntax = ucm_find(m, root, "Syntax", AUDIO_UCM_LEAF);
         if (syntax >= 0 && !ucm_is(m, m->node[syntax].value, m->node[syntax].value_length, "2") && !ucm_is(m, m->node[syntax].value, m->node[syntax].value_length, "3") && !ucm_is(m, m->node[syntax].value, m->node[syntax].value_length, "4"))
         {
-                ucm_note(m, "not read: a Syntax this reader does not follow, ", m->node[syntax].value, m->node[syntax].value_length, "", file, m->node[syntax].line);
+                ucm_note(m, "not read: a Syntax this reader does not follow, ", m->node[syntax].value, m->node[syntax].value_length, file, m->node[syntax].line);
                 return 0;
         }
         ucm_resolve(m, root, file, 0);
@@ -1462,7 +1461,7 @@ static long audio_ucm_load(const struct audio_card *card)
         ucm_reset(m);
         ucm_set_card(m, card);
         if (ucm_card_file(m, card) < 0)
-                ucm_note(m, "no UCM file for this card: its own PCM devices and mixer are used", -1, 0, "", -1, 0);
+                ucm_note(m, "no UCM file for this card: its own PCM devices and mixer are used", -1, 0, -1, 0);
         ucm_sort(m);
         m->state = m->devices > 0 ? 1 : -1;
         if (m->state > 0)

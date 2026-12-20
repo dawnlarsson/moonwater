@@ -3791,7 +3791,7 @@ static fn edit_input_byte(p8 byte)
                 return;
         }
 
-utf8:
+utf8:;
         b32 result = memory_utf8_feed(address_of edit_input_utf8, byte);
         edit_input_state = result ? EDIT_INPUT_GROUND : EDIT_INPUT_UTF8;
         if (result > 0)

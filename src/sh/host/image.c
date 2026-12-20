@@ -334,6 +334,7 @@ static bool host_words_join(p8 address_to into, positive room,
                         writer_shell_name(host_words_write, words[at]);
         }
 
+        host_words_into = null;
         address_to length = string_length(into);
         return !host_words_full;
 }

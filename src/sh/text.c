@@ -19683,7 +19683,7 @@ static positive terminal_colrm_run(terminal_state address_to state,
         return run;
 }
 
-/* The sole scanner for the family./* The sole scanner for the family.  ESC consumes its command byte here, so a
+/* The sole scanner for the family.  ESC consumes its command byte here, so a
    refill boundary cannot make any renderer interpret it twice. */
 static fn terminal_scan(byte_span address_to blob,
                         terminal_state address_to state, bool fill)
@@ -35071,7 +35071,7 @@ static bool sed_commit(bipolar directory, string_address leaf,
                                           file_reason(result));
         }
 
-publish:
+publish:;
         bipolar moved = file_stage_publish_protected_at(
             output_stage, directory, leaf, staged, result,
             false, replaced, 0);

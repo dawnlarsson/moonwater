@@ -155,7 +155,7 @@ static bool file_same_identity(const file_facts address_to one, const file_facts
 
 static positive file_umask(void)
 {
-        mode_t mask = umask(0);
+        mode_t mask = umask(0077);
 
         umask(mask);
         return mask & 0777;

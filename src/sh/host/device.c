@@ -943,14 +943,12 @@ static fn usb_tell_interface(bool say, string_address what, usb_interface addres
                 host_say(log, host_label "device %s\n", line);
 }
 
-static fn usb_tell_text(bool say, string_address first, string_address second)
+static fn usb_tell_text(string_address first, string_address second)
 {
         p8 line[USB_LOG_LINE];
 
         (void)string_join(line, sizeof(line), first, second);
         usb_log_line((string_address)line);
-        if (say)
-                host_say(log, host_label "device %s\n", line);
 }
 
 /*
@@ -1003,8 +1001,8 @@ static fn usb_defaults(usb_policy address_to policy, usb_census address_to censu
                         (void)system_remove_at(AT_FDCWD, USB_DEFAULTS_PATH, 0);
                 else
                         (void)host_write_text(USB_DEFAULTS_PATH, "1\n");
-                usb_tell_text(false, held ? "the defaults hold again" : "a default could not be set: a new device may be "
-                                                                         "configured until a pass sets it", "");
+                usb_tell_text(held ? "the defaults hold again" : "a default could not be set: a new device may be "
+                                                                 "configured until a pass sets it", "");
         }
         usb_defaults_failing = !held;
 }
@@ -1482,7 +1480,7 @@ static b32 usb_watch_run(void)
                 if (lock < 0)
                 {
                         if (!waiting)
-                                usb_tell_text(false, "the watcher waits for the device lock: ", file_reason(lock));
+                                usb_tell_text("the watcher waits for the device lock: ", file_reason(lock));
                         waiting = true;
                         usb_wait(events, true);
                         continue;
@@ -1725,20 +1723,20 @@ static b32 usb_lock_held(bool say, p8 how, usb_settle address_to settle)
         if (error < 0)
         {
                 run = usb_policy_unkept(address_of policy, write ? "could not be written" : "cannot be read", error);
-                usb_tell_text(false, run < 0 ? "the lock is applied now, and not kept: "
-                                             : "the lock is in force until the machine restarts, and not kept: ",
+                usb_tell_text(run < 0 ? "the lock is applied now, and not kept: "
+                                      : "the lock is in force until the machine restarts, and not kept: ",
                               file_reason(error));
                 if (run < 0)
-                        usb_tell_text(false, "and /run could not keep it either: ", file_reason(run));
+                        usb_tell_text("and /run could not keep it either: ", file_reason(run));
         }
         for (positive at = policy.count - kept; at < policy.count; at++)
         {
                 p8 rule[USB_RULE_ROOM];
 
                 usb_rule_text(rule, sizeof(rule), policy.rule + at);
-                usb_tell_text(false, "rule added: allow ", (string_address)rule);
+                usb_tell_text("rule added: allow ", (string_address)rule);
         }
-        usb_tell_text(false, "mode lock", "");
+        usb_tell_text("mode lock", "");
         //      The mode is said before what the apply says of each device: settings reads the first line that has
         //      "device " in it as the New devices row's value, and a device held or allowed by this lock said it first.
         if (say && error >= 0)
@@ -1800,7 +1798,7 @@ static b32 usb_unlock_now(void)
         failed = usb_policy_save(address_of policy);
         if (!failed)
         {
-                usb_tell_text(false, "mode off", "");
+                usb_tell_text("mode off", "");
                 //      Said before the apply's lines, which begin "device allowed" and "device held": the New devices row reads the first.
                 host_say(log, host_label "device unlock: every device is let in but those a deny rule holds\n");
                 usb_apply_all(address_of policy, null, null, true);
@@ -1945,7 +1943,7 @@ static b32 usb_rule_verb(string_address word, p8 kind)
                 return failed;
         }
         usb_rule_text(text, sizeof(text), address_of rule);
-        usb_tell_text(false, kind == USB_ALLOW ? "rule added: allow " : "rule added: deny ",
+        usb_tell_text(kind == USB_ALLOW ? "rule added: allow " : "rule added: deny ",
                       (string_address)text);
         usb_apply_all(address_of policy, null, null, true);
         radio_unlock(lock);
@@ -2003,7 +2001,7 @@ static b32 usb_forget(string_address word)
         failed = usb_policy_save(address_of policy);
         if (!failed)
         {
-                usb_tell_text(false, "rule removed: ", (string_address)text);
+                usb_tell_text("rule removed: ", (string_address)text);
                 usb_apply_all(address_of policy, null, null, true);
         }
         radio_unlock(lock);
@@ -2073,7 +2071,7 @@ static b32 usb_class(string_address address_to arguments, positive count)
                 p8 line[48];
 
                 (void)string_join(line, sizeof(line), usb_kinds[kind], allow ? " allow" : " deny");
-                usb_tell_text(false, "class ", (string_address)line);
+                usb_tell_text("class ", (string_address)line);
                 usb_apply_all(address_of policy, null, null, true);
         }
         radio_unlock(lock);
@@ -2320,7 +2318,7 @@ static fn usb_restore(void)
 
         //      The policy is put in force at boot whether or not the lock can be had.
         if (lock < 0)
-                usb_tell_text(false, "boot applies the policy without the device lock: ", file_reason(lock));
+                usb_tell_text("boot applies the policy without the device lock: ", file_reason(lock));
         usb_policy_load(address_of policy);
         if (policy.kept)
         {
@@ -2438,7 +2436,7 @@ static fn usb_first_lock(void)
         (void)host_write_text(USB_SETTLED_PATH, "1\n");
         lock = usb_lock_take(false);
         if (lock < 0)
-                usb_tell_text(false, "the first lock is taken without the device lock: ", file_reason(lock));
+                usb_tell_text("the first lock is taken without the device lock: ", file_reason(lock));
         usb_policy_load(address_of policy);
         if (!policy.kept)
                 (void)usb_lock_held(false, carried ? USB_LOCK_CARRIED : USB_LOCK_FIRST, carried ? null : address_of settle);
@@ -3127,7 +3125,7 @@ static positive usb_media_tidy(string_address kept)
                         continue;
                 }
                 if (mounted && system_call_2(syscall(umount2), (positive)one->folder, MNT_DETACH) >= 0)
-                        usb_tell_text(false, "detached, its drive taken out: ", (string_address)one->folder);
+                        usb_tell_text("detached, its drive taken out: ", (string_address)one->folder);
                 (void)system_remove_at(AT_FDCWD, (string_address)one->folder, AT_REMOVEDIR);
                 gone++;
         }
@@ -3349,7 +3347,7 @@ static b32 usb_open_verb(string_address node, string_address listed_word, string
                 radio_unlock(lock);
                 return made < 0 ? host_refuse("device %s could not be mounted: %s\n", node, file_reason(made)) : host_refuse("device %s %s\n", node, why);
         }
-        usb_tell_text(false, "opened read-only at ", (string_address)folder);
+        usb_tell_text("opened read-only at ", (string_address)folder);
         radio_unlock(lock);
         host_say(log, host_label "device opened %s at %s, read-only\n", node, folder);
         return 0;
@@ -3395,7 +3393,7 @@ static b32 usb_writable_verb(string_address node)
                 radio_unlock(lock);
                 return made < 0 ? host_refuse("device %s could not be made writable: %s\n", node, file_reason(made)) : host_refuse("device %s %s\n", node, why);
         }
-        usb_tell_text(false, "made writable at ", (string_address)media.one[at].folder);
+        usb_tell_text("made writable at ", (string_address)media.one[at].folder);
         radio_unlock(lock);
         host_say(log, host_label "device %s may be written to at %s\n", node, media.one[at].folder);
         return 0;
@@ -3417,7 +3415,7 @@ static string_address usb_media_eject(string_address kept, string_address node, 
         if (got < 0 && got != -EINVAL)
                 return address_to error = got, (string_address) "is in use: close what has files open on it, and eject it again";
         (void)system_remove_at(AT_FDCWD, (string_address)media.one[at].folder, AT_REMOVEDIR);
-        usb_tell_text(false, "ejected from ", (string_address)media.one[at].folder);
+        usb_tell_text("ejected from ", (string_address)media.one[at].folder);
         media.one[at] = media.one[--media.count];
         (void)usb_media_write(kept, address_of media);
         return null;

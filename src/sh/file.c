@@ -17746,6 +17746,7 @@ static fn find_walk(string_address path, string_address name, positive depth, bo
         if ((named || !facts.mode || (follow && type == DT_LNK)) &&
             !find_facts_ready())
         {
+                find_facts = null;
                 return;
         }
 
@@ -17757,7 +17758,10 @@ static fn find_walk(string_address path, string_address name, positive depth, bo
         if (directory && follow)
         {
                 if (!find_facts_ready())
+                {
+                        find_facts = null;
                         return;
+                }
 
                 p64 device = file_device_key(facts.device_major, facts.device_minor);
 
@@ -17768,6 +17772,7 @@ static fn find_walk(string_address path, string_address name, positive depth, bo
                                 string_format(log_error, "find: File system loop detected; the following directory is part of the cycle: '%w'\n",
                                               writer_terminal_quoted_name, path);
                                 find_status = 1;
+                                find_facts = null;
                                 return;
                         }
 
@@ -17803,6 +17808,7 @@ static fn find_walk(string_address path, string_address name, positive depth, bo
                         string_format(log_error, "find: '%w': %s\n", writer_terminal_quoted_name,
                                       path, file_reason(-ERROR_NO_MEMORY));
                         find_status = 1;
+                        find_facts = null;
                         return;
                 }
 
@@ -17872,6 +17878,8 @@ static fn find_walk(string_address path, string_address name, positive depth, bo
 
                 find_true(find_root);
         }
+
+        find_facts = null;
 }
 
 /*
@@ -18497,7 +18505,10 @@ static fn find_tree_root(string_address path, string_address name, bipolar paren
         find_pruned = false;
 
         if (!find_facts_ready())
+        {
+                find_facts = null;
                 return;
+        }
 
         find_device = file_device_key(facts.device_major, facts.device_minor);
 
@@ -18562,6 +18573,8 @@ static fn find_tree_root(string_address path, string_address name, bipolar paren
                 find_facts_follow = follow;
                 find_true(find_root);
         }
+
+        find_facts = null;
 }
 
 /* Hold a command-line root's parent before any predicate is evaluated.  This
@@ -33315,8 +33328,7 @@ static bool shred_handle(bipolar handle, string_address name, shred_how address_
                 return false;
         }
 
-        positive block = facts.blocksize && facts.blocksize <= ((positive)1 << 60)
-                             ? facts.blocksize : 512;
+        positive block = facts.blocksize ? facts.blocksize : 512;
         b64 size = how->size;
         b64 first = 0;
 

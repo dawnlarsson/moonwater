@@ -22037,9 +22037,9 @@ static positive comp_sequence;
 
 //      The three that are not a command's: -D, -E and -I are kept under the
 //      names bash gives them.
-#define COMP_DEFAULT "_DefaultCmD_"
-#define COMP_EMPTY "_EmptycmD_"
-#define COMP_INITIAL "_InitialWorD_"
+static const p8 COMP_DEFAULT[] = "_DefaultCmD_";
+static const p8 COMP_EMPTY[] = "_EmptycmD_";
+static const p8 COMP_INITIAL[] = "_InitialWorD_";
 
 // What a specification is asked for on the command line, as complete,
 // compopt and compgen all read it.
@@ -22186,9 +22186,9 @@ static COLD fn comp_printed(writer write, comp_spec address_to spec)
                         string_address name;
                         string_address flag;
                 } specials[] = {
-                    {COMP_DEFAULT, " -D"},
-                    {COMP_EMPTY, " -E"},
-                    {COMP_INITIAL, " -I"},
+                    {(string_address)COMP_DEFAULT, " -D"},
+                    {(string_address)COMP_EMPTY, " -E"},
+                    {(string_address)COMP_INITIAL, " -I"},
                 };
                 positive at = string_table_lookup(spec->name, specials);
 
@@ -22284,9 +22284,9 @@ static COLD bool comp_read(string_address command, comp_request address_to want,
                 p8 letter;
                 string_address name;
         } special_flags[] = {
-            {'D', COMP_DEFAULT},
-            {'E', COMP_EMPTY},
-            {'I', COMP_INITIAL},
+            {'D', (string_address)COMP_DEFAULT},
+            {'E', (string_address)COMP_EMPTY},
+            {'I', (string_address)COMP_INITIAL},
         };
         shell_option_walk walk = {1, null, 0, compopt};
         p8 which;

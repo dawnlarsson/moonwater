@@ -678,7 +678,7 @@ lay_patches() {
         #       linux/ may hold now that are the patches' doing).
         : > "$stage/known"
         while IFS= read -r path; do
-                case $path in '' | /* | ../* | */../* | *[!A-Za-z0-9_.,+/-]*) die "$record names $path" ;; esac
+                case $path in '' | /* | .. | ../* | */../* | */.. | *[!A-Za-z0-9_.,+/-]*) die "$record names $path" ;; esac
                 cur=$(sum_or_absent "linux/$path")
                 entry=$(awk -v p="$path" '$4 == p { print $2, $3; exit }' "$stage/old")
                 from=linux/$path

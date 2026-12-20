@@ -16,7 +16,12 @@
 # a 800 by 600 screen of 32-bit pixels, and its PNG is for looking at).
 
 compositor=$1
-work=${2:-$(mktemp -d)}
+if [ -n "${2:-}" ]; then
+        work=$2
+else
+        work=$(mktemp -d)
+        trap 'rm -rf -- "$work"' EXIT INT TERM
+fi
 failures=0
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 here=$(cd "$(dirname "$0")" && pwd)

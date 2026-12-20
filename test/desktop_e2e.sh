@@ -14,7 +14,12 @@
 # which is what the headless harness was before this: the button is said and nothing starts, and the rows after the first are red.
 
 compositor=$1
-work=${2:-$(mktemp -d)}
+if [ -n "${2:-}" ]; then
+        work=$2
+else
+        work=$(mktemp -d)
+        trap 'rm -rf -- "$work"' EXIT INT TERM
+fi
 failures=0
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 fonts=$(cd "$(dirname "$0")/../fonts" && pwd)

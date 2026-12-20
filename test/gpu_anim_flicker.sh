@@ -71,7 +71,12 @@ if [ "${1:-}" = session ]; then
 fi
 
 compositor=$1
-work=${2:-$(mktemp -d)}
+if [ -n "${2:-}" ]; then
+        work=$2
+else
+        work=$(mktemp -d)
+        trap 'rm -rf -- "$work"' EXIT INT TERM
+fi
 APPS=${APPS:-"settings mixer"}
 export APPS
 napps=$(echo $APPS | wc -w)

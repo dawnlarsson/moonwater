@@ -158,7 +158,12 @@ if [ "${1:-}" = session ]; then
 fi
 
 compositor=$1
-work=${2:-$(mktemp -d)}
+if [ -n "${2:-}" ]; then
+        work=$2
+else
+        work=$(mktemp -d)
+        trap 'rm -rf -- "$work"' EXIT INT TERM
+fi
 selfdir=$(cd "$(dirname "$0")/.." && pwd)
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 export selfdir
