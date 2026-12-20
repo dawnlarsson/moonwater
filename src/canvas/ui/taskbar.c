@@ -18,8 +18,8 @@
 */
 static const short taskbar_layouts[TASKBAR_LAYOUTS][TASKBAR_SPECS] = {
     //  size inset icon tile text labels label gap radius round align fill edge mark date desktop ends
-    {48, 4, 20, 44, 13, 1, 200, 4, 6, 0, 0, 1, 0, 0, 1, 1, 4},
-    {48, 4, 20, 44, 13, 0, 200, 4, 6, 0, 1, 1, 0, 0, 1, 1, 4},
+    {48, 4, 20, 44, 13, 1, 200, 4, UI_RADIUS, 0, 0, 1, 0, 0, 1, 1, 4},
+    {48, 4, 20, 44, 13, 0, 200, 4, UI_RADIUS, 0, 1, 1, 0, 0, 1, 1, 4},
     {34, 5, 22, 36, 14, 1, 200, 4, 32, 48, 2, 0, 8, 1, 0, 0, 10},
 };
 
@@ -246,7 +246,7 @@ static void taskbar_metrics_make(const struct taskbar_view *view, struct taskbar
         M->icon_gap = TASKBAR_ICON_GAP * scale / 100, M->gap = taskbar_px(TASKBAR_SPEC_GAP, view->scale);
         M->tile = taskbar_clamp(taskbar_px(TASKBAR_SPEC_TILE, view->scale), M->side, UI_TREE_FAR);
         M->glyph = taskbar_clamp(M->side * 4 / 5, 1, M->high), M->cell = M->glyph + M->pad;
-        M->line = taskbar_clamp(taskbar_px(TASKBAR_SPEC_TEXT, view->scale) * 20 / 11, 1, M->high);
+        M->line = taskbar_clamp((taskbar_px(TASKBAR_SPEC_TEXT, view->scale) * 20 + 10) / 11, 1, M->high);
         M->label = taskbar_px(TASKBAR_SPEC_LABEL, view->scale), M->labels = taskbar_v(TASKBAR_SPEC_LABELS);
         /*
                 The status bar's cells are as deep as the bar, and its marks and words are shares of that depth: the bar is its density's
@@ -397,8 +397,17 @@ static int taskbar_pair_gap(const struct taskbar_view *view, const int *list, in
         return was != is ? M->gap + M->tile / 2 : M->gap;
 }
 
-static int taskbar_strip_from[2], taskbar_strip_ends[2][2], taskbar_strip_shown[2], taskbar_strip_listed[2];
+struct taskbar_strip_state { int from, ends[2], shown, listed, unfollow, lit_id; };
+static struct taskbar_strip_state *taskbar_strip_cur(void);
+static struct taskbar_strip_state *taskbar_strip_hit(void);
+static int taskbar_strip_from[2], taskbar_strip_shown[2], taskbar_strip_listed[2];
 static int taskbar_strip_follow = 1, taskbar_strip_lit[2] = {-1, -1};
+static inline void taskbar_strip_sync(const struct taskbar_strip_state *s)
+{
+        taskbar_strip_from[0] = s->from, taskbar_strip_shown[0] = s->shown, taskbar_strip_listed[0] = s->listed;
+        taskbar_strip_shown[1] = taskbar_strip_listed[1] = 0;
+        taskbar_strip_follow = !s->unfollow, taskbar_strip_lit[0] = s->lit_id - 1;
+}
 static int taskbar_pin_rank(const struct taskbar_view *view, int at);
 static struct ui_grown taskbar_lay_room;
 
@@ -409,7 +418,8 @@ static struct ui_grown taskbar_lay_room;
 static fn taskbar_tasks_lay(struct ui_tree address_to t, const struct taskbar_view *view, const int *list, int listed, const int *widths, const int *titled,
                             const struct taskbar_metrics *M, int margin, int split, int apart)
 {
-        if (taskbar_strip_ends[0][0])
+        const struct taskbar_strip_state *strip = taskbar_strip_cur();
+        if (strip->ends[0])
                 taskbar_leaf(t, TASKBAR_STRIP_BACK, M->m, margin, M->tile, M->high, -1), margin = M->gap;
         for (int k = 0; k < listed; k++)
         {
@@ -434,7 +444,7 @@ static fn taskbar_tasks_lay(struct ui_tree address_to t, const struct taskbar_vi
                 }
                 ui_tree_close(t);
         }
-        if (taskbar_strip_ends[0][1])
+        if (strip->ends[1])
                 taskbar_leaf(t, TASKBAR_STRIP_ON, M->m, listed ? M->gap : margin, M->tile, M->high, -1);
 }
 
@@ -442,52 +452,57 @@ static fn taskbar_tasks_lay(struct ui_tree address_to t, const struct taskbar_vi
         The tasks that are shown when there is room for no more than some: as many as fit with an arrow either side to page through them,
         each a tile and a gap, the strip following the task with the keys until an arrow is pressed.
 */
-static int taskbar_strip(const struct taskbar_view *view, int strip, int *list, int listed, int room, int each)
+static int taskbar_strip(const struct taskbar_view *view, int *list, int listed, int room, int each)
 {
+        struct taskbar_strip_state *s = taskbar_strip_cur();
         int shown, from, lit = -1;
 
-        taskbar_strip_ends[strip][0] = taskbar_strip_ends[strip][1] = 0;
-        taskbar_strip_listed[strip] = listed;
+        s->ends[0] = s->ends[1] = 0;
+        s->listed = listed;
         if (listed <= 0 || each <= 0 || (long)listed * each <= room)
-                return taskbar_strip_shown[strip] = listed;
+        {
+                s->from = 0, s->unfollow = 0, s->shown = listed;
+                taskbar_strip_sync(s);
+                return listed;
+        }
         shown = taskbar_clamp((room - 2 * each) / each, 1, listed);
         for (int k = 0; k < listed && view->marks; k++)
                 if (view->marks[list[k]] & COMPOSITOR_TAB_LIT)
                         lit = k;
         if (lit >= 0)
         {
-                int id = view->rows ? (int)view->rows[list[lit]] : list[lit];
-                if (id != taskbar_strip_lit[strip])
-                        taskbar_strip_lit[strip] = id, taskbar_strip_follow = 1;
+                int id = (view->rows ? (int)view->rows[list[lit]] : list[lit]) + 1;
+                if (id != s->lit_id)
+                        s->lit_id = id, s->unfollow = 0;
         }
-        from = taskbar_strip_from[strip];
-        if (lit >= 0 && taskbar_strip_follow)
+        from = s->from;
+        if (lit >= 0 && !s->unfollow)
                 from = lit < from ? lit : lit >= from + shown ? lit - shown + 1 : from;
         from = taskbar_clamp(from, 0, listed - shown);
-        taskbar_strip_from[strip] = from;
-        taskbar_strip_ends[strip][0] = from > 0, taskbar_strip_ends[strip][1] = from + shown < listed;
+        s->from = from;
+        s->ends[0] = from > 0, s->ends[1] = from + shown < listed;
         for (int k = 0; k < shown; k++)
                 list[k] = list[from + k];
-        return taskbar_strip_shown[strip] = shown;
+        s->shown = shown;
+        taskbar_strip_sync(s);
+        return shown;
 }
 
 static b32 taskbar_strip_step(int by)
 {
-        b32 moved = 0;
+        struct taskbar_strip_state *s = taskbar_strip_hit();
+        int to = taskbar_clamp(s->from + by, 0, s->listed - s->shown);
+        b32 moved = to != s->from;
 
-        for (int s = 0; s < 2; s++)
-        {
-                int to = taskbar_clamp(taskbar_strip_from[s] + by, 0, taskbar_strip_listed[s] - taskbar_strip_shown[s]);
-                moved |= to != taskbar_strip_from[s], taskbar_strip_from[s] = to;
-        }
-        taskbar_strip_follow = 0;
+        s->from = to, s->unfollow = 1;
+        taskbar_strip_sync(s);
         return moved;
 }
 
 static b32 taskbar_strip_page(int dir)
 {
-        int page = taskbar_strip_shown[0] > taskbar_strip_shown[1] ? taskbar_strip_shown[0] : taskbar_strip_shown[1];
-        return taskbar_strip_step(dir * (page > 1 ? page : 1));
+        const struct taskbar_strip_state *s = taskbar_strip_hit();
+        return taskbar_strip_step(dir * (s->shown > 1 ? s->shown : 1));
 }
 
 static inline b32 taskbar_ghost(const struct taskbar_view *view, int at) { return view->rows && view->rows[at] == TASKBAR_GHOST; }
@@ -529,17 +544,22 @@ static int taskbar_tasks_fit(const struct taskbar_view *view, int *list, int *li
                         sum += widths[at] + (k ? taskbar_pair_gap(view, list, k, M) : 0);
                 }
         }
+        const struct taskbar_strip_state *strip = taskbar_strip_cur();
         if (sum > room)
         {
-                listed = taskbar_strip(view, 0, list, listed, room, M->tile + M->gap), sum = 0;
+                int extra = 0;
+                for (int k = 1; k < listed; k++)
+                        if (taskbar_ghost(view, list[k - 1]) != taskbar_ghost(view, list[k]))
+                                extra += M->tile / 2;
+                listed = taskbar_strip(view, list, listed, room > extra ? room - extra : 0, M->tile + M->gap), sum = 0;
                 for (int k = 0; k < listed; k++)
                         sum += widths[list[k]] + (k ? taskbar_pair_gap(view, list, k, M) : 0);
-                sum += (taskbar_strip_ends[0][0] + taskbar_strip_ends[0][1]) * (M->tile + M->gap);
+                sum += (strip->ends[0] + strip->ends[1]) * (M->tile + M->gap);
         }
         else
-                taskbar_strip(view, 0, list, listed, UI_TREE_FAR, 1);
+                taskbar_strip(view, list, listed, UI_TREE_FAR, 1);
         *listed_at = listed;
-        return listed || taskbar_strip_ends[0][0] || taskbar_strip_ends[0][1] ? sum : 0;
+        return listed || strip->ends[0] || strip->ends[1] ? sum : 0;
 }
 
 /*
@@ -677,13 +697,14 @@ static fn taskbar_lay(struct ui_tree address_to t, const struct taskbar_view *vi
                 int before = launcher ? M.gap : lead, past = launcher ? lead + launcher : 0, any = 0, rest = 0, low, high;
                 for (split = 0; split < listed && rank[list[split]] >= 0; split++)
                         ;
-                if (taskbar_strip_ends[0][0])
+                const struct taskbar_strip_state *strip = taskbar_strip_cur();
+                if (strip->ends[0])
                         past += before + M.tile, any = 1;
                 for (int k = 0; k < split; k++)
                         past += (any ? (k ? taskbar_pair_gap(view, list, k, &M) : M.gap) : before) + widths[list[k]], any = 1;
                 for (int k = split; k < listed; k++)
                         rest += (k > split ? taskbar_pair_gap(view, list, k, &M) : 0) + widths[list[k]];
-                rest += taskbar_strip_ends[0][1] ? M.gap + M.tile : 0;
+                rest += strip->ends[1] ? M.gap + M.tile : 0;
                 low = past + (any ? (split ? M.gap + M.tile / 2 : M.gap) : before), high = plate - ends - (tail ? tail + M.gap : 0) - rest;
                 apart = taskbar_clamp((length - rest) / 2 - edge, low, high > low ? high : low) - past;
         }
@@ -740,11 +761,17 @@ static struct taskbar_band
         struct taskbar_key key;
         struct ui_tree tree;
         struct taskbar_lit lit;
+        struct taskbar_strip_state strip;
 } taskbar_bands[WINDOWS_OUTPUTS];
 
 static inline struct taskbar_band address_to taskbar_band_cur(void)
 {
         return &taskbar_bands[(unsigned int)compositor.band_at < WINDOWS_OUTPUTS ? compositor.band_at : 0];
+}
+static struct taskbar_strip_state *taskbar_strip_cur(void) { return &taskbar_band_cur()->strip; }
+static struct taskbar_strip_state *taskbar_strip_hit(void)
+{
+        return &taskbar_bands[(unsigned int)compositor.band_hit < WINDOWS_OUTPUTS ? compositor.band_hit : 0].strip;
 }
 
 static struct ui_tree address_to taskbar_tree(const struct taskbar_view *view)
@@ -754,11 +781,11 @@ static struct ui_tree address_to taskbar_tree(const struct taskbar_view *view)
                                   view->lengths != null, taskbar.padding, taskbar.launcher != 0, language_rtl(),
                                   (taskbar.share_item != 0) | (taskbar.keyboard_item != 0) << 1 | (taskbar.notices_item != 0) << 2 |
                                       (taskbar.mic_item != 0) << 3 | (taskbar.volume_item != 0) << 4 | (taskbar.battery_item != 0) << 5 |
-                                      (taskbar.net != 0) << 6,
+                                      (taskbar.net != 0) << 6 | (taskbar.scenes != 0) << 7,
                                   taskbar.layout | taskbar.mobile << 8, taskbar.scale, taskbar.owned,
                                   hash_fnv1a(hash_fnv1a(hash_fnv1a(2166136261u, taskbar.own, sizeof(taskbar.own)), view->cut, sizeof(view->cut)),
                                              &view->corner, sizeof(view->corner)) ^ (unsigned int)taskbar.least,
-                                  2166136261u, 2166136261u, 0, taskbar_strip_from[0], taskbar_strip_follow, taskbar_tray_items_gen(),
+                                  2166136261u, 2166136261u, 0, band->strip.from, !band->strip.unfollow, taskbar_tray_items_gen(),
                                   taskbar_tray_hidden(), taskbar_spaces_gen(), ui_apps.generation, ui_apps_pictures_made};
 
         key.clock = hash_fnv1a(hash_fnv1a(2166136261u, taskbar.clock_text, string_length((string_address)taskbar.clock_text)), taskbar.date_text,
@@ -766,13 +793,21 @@ static struct ui_tree address_to taskbar_tree(const struct taskbar_view *view)
         for (unsigned int at = 0; at < view->count; at++)
         {
                 unsigned int row = view->rows ? view->rows[at] : at;
+                const char *title = view->titles ? view->titles[at] : null;
                 key.lengths = (key.lengths ^ (view->lengths ? view->lengths[at] : 0)) * 16777619u;
+                if (title)
+                        key.lengths = hash_fnv1a(key.lengths, title, string_length((string_address)title) + 1);
                 key.lengths = (key.lengths ^ (row == TASKBAR_GHOST)) * 16777619u;
                 key.lengths = (key.lengths ^ (unsigned int)(taskbar_pin_rank(view, (int)at) + 1)) * 16777619u;
                 key.marks = (key.marks ^ (view->marks ? view->marks[at] : 0)) * 16777619u;
         }
         if (!band->tree.count || memory_compare(&band->key, &key, sizeof(key)))
-                band->key = key, taskbar_lay(&band->tree, view);
+        {
+                taskbar_lay(&band->tree, view);
+                key.strip = band->strip.from, key.follow = !band->strip.unfollow;
+                band->key = key;
+        }
+        taskbar_strip_sync(&band->strip);
         return &band->tree;
 }
 
@@ -818,9 +853,13 @@ static int taskbar_hit_reach(const struct taskbar_view *view, int px, int py, in
         if (taskbar.shift >= UI_ONE)
                 return TASKBAR_HIT_NONE;
         const struct ui_tree address_to t = taskbar_tree(view);
+        const struct ui_node address_to band = &t->node[1];
         int grown[2] = {0, 0}, at, which;
 
-        grown[!t->node[1].dir] = reach + taskbar_inset(taskbar_scaled(view->scale));
+        if (band->dir ? (px < band->x - reach || px >= band->x + band->w + reach)
+                      : (py < band->y - reach || py >= band->y + band->h + reach))
+                return TASKBAR_HIT_NONE;
+        grown[!band->dir] = reach + taskbar_px(TASKBAR_SPEC_INSET, view->scale) + taskbar_px(TASKBAR_SPEC_EDGE, view->scale);
         if ((at = ui_tree_hit(t, px, py, grown)) < 0)
                 return TASKBAR_HIT_NONE;
         which = t->node[at].id - 1;
@@ -1024,10 +1063,13 @@ static fn taskbar_lit_to(struct taskbar_lit address_to lit, const struct ui_tree
         {
                 int row = (view->rows ? (int)view->rows[chosen] : chosen) + 1;
                 b64 at = ui_q(m ? tab->y - band->y : tab->x - band->x), length = ui_q(m ? tab->h : tab->w), shown = ui_tween_at(&lit->shown, &live);
-                if (row != lit->row && lit->at.placed && shown > 0)
-                        ui_kit_number_to(&lit->at, at, TASKBAR_LIT_MS, &ui_ease), ui_kit_number_to(&lit->length, length, TASKBAR_LIT_MS, &ui_ease);
-                else if (at != taskbar_tween_goal(&lit->at) || length != taskbar_tween_goal(&lit->length) || !lit->at.placed)
-                        ui_tween_put(&lit->at, at, UI_TWEEN_NUMBER), ui_tween_put(&lit->length, length, UI_TWEEN_NUMBER);
+                if (at != taskbar_tween_goal(&lit->at) || length != taskbar_tween_goal(&lit->length) || !lit->at.placed)
+                {
+                        if (lit->at.placed && shown > 0)
+                                ui_kit_number_to(&lit->at, at, TASKBAR_LIT_MS, &ui_ease), ui_kit_number_to(&lit->length, length, TASKBAR_LIT_MS, &ui_ease);
+                        else
+                                ui_tween_put(&lit->at, at, UI_TWEEN_NUMBER), ui_tween_put(&lit->length, length, UI_TWEEN_NUMBER);
+                }
                 if (!lit->shown.placed)
                         ui_tween_put(&lit->shown, UI_ONE, UI_TWEEN_NUMBER);
                 ui_kit_number_to(&lit->shown, UI_ONE, TASKBAR_LIT_FADE_MS, &ui_ease);
@@ -1652,29 +1694,25 @@ static void taskbar_status_cell(const struct taskbar_view *view, const struct ui
 }
 
 // A tray icon: the picture its program gave nearest the mark's size, laid over the plate at the mark's size; a dot while it asks to be looked at.
-static void taskbar_tray_cell(const struct taskbar_view *view, const struct ui_tree address_to t, const struct ui_node address_to n, int index)
+static void taskbar_tray_blit(unsigned int *dst, unsigned long pitch, int dst_w, int dst_h, int mx, int my, int mw, int mh,
+                              const unsigned int *px, int side)
 {
-        const struct ui_node address_to band = &t->node[1], address_to mark = n->first >= 0 ? &t->node[n->first] : null;
-        int side = 0;
-        const unsigned int *px = mark ? taskbar_tray_items_icon(index, mark->w, &side) : null;
-
-        if (!px || side <= 0 || mark->w <= 0 || mark->h <= 0)
+        if (!px || side <= 0 || mw <= 0 || mh <= 0)
                 return;
-        int mx = mark->x - band->x, my = mark->y - band->y, mw = mark->w, mh = mark->h;
-        int yy0 = my < 0 ? -my : 0, yy1 = my + mh > band->h ? band->h - my : mh;
-        int xx0 = mx < 0 ? -mx : 0, xx1 = mx + mw > band->w ? band->w - mx : mw;
-        if (xx1 <= xx0)
+        int yy0 = my < 0 ? -my : 0, yy1 = my + mh > dst_h ? dst_h - my : mh;
+        int xx0 = mx < 0 ? -mx : 0, xx1 = mx + mw > dst_w ? dst_w - mx : mw;
+        if (xx1 <= xx0 || yy1 <= yy0)
                 return;
         if (mw == side && mh == side)
-                memory_over_u32_rect(view->pixels + (long)(my + yy0) * band->w + mx + xx0, (positive)band->w, px + (long)yy0 * side + xx0, (positive)side,
-                                     (positive)(xx1 - xx0), (positive)(yy1 > yy0 ? yy1 - yy0 : 0));
+                memory_over_u32_rect(dst + (long)(my + yy0) * (long)pitch + mx + xx0, (positive)pitch, px + (long)yy0 * side + xx0, (positive)side,
+                                     (positive)(xx1 - xx0), (positive)(yy1 - yy0));
         else
         {
                 unsigned int step_x = ((unsigned int)side << 16) / (unsigned int)mw;
                 for (int yy = yy0; yy < yy1; yy++)
                 {
                         const unsigned int *src_row = px + (long)(yy * side / mh) * side;
-                        unsigned int *dst_row = view->pixels + (long)(my + yy) * band->w + mx;
+                        unsigned int *dst_row = dst + (long)(my + yy) * (long)pitch + mx;
                         unsigned int sx = (unsigned int)xx0 * step_x;
                         for (int xx = xx0; xx < xx1; xx++, sx += step_x)
                         {
@@ -1684,6 +1722,20 @@ static void taskbar_tray_cell(const struct taskbar_view *view, const struct ui_t
                         }
                 }
         }
+}
+
+static void taskbar_tray_cell(const struct taskbar_view *view, const struct ui_tree address_to t, const struct ui_node address_to n, int index)
+{
+        const struct ui_node address_to band = &t->node[1], address_to mark = n->first >= 0 ? &t->node[n->first] : null;
+        int side = 0;
+        const unsigned int *px = mark ? taskbar_tray_items_icon(index, mark->w, &side) : null;
+
+        if (!px || side <= 0 || mark->w <= 0 || mark->h <= 0)
+                return;
+        int mx = mark->x - band->x, my = mark->y - band->y, mw = mark->w, mh = mark->h;
+        if (mx >= band->w || mx + mw <= 0)
+                return;
+        taskbar_tray_blit(view->pixels, (unsigned long)band->w, band->w, band->h, mx, my, mw, mh, px, side);
         if (taskbar_tray_items_flags(index) & COMPOSITOR_TRAY_ATTENTION)
         {
                 struct ui ui;
@@ -1758,12 +1810,20 @@ static void taskbar_running(struct ui address_to ui, const struct taskbar_view *
         int thick = taskbar_clamp(UI_DOT * s / 200, 1, UI_TREE_FAR), dot = taskbar_clamp(UI_DOT * s * 2 / 300, 1, UI_TREE_FAR);
         int along = kind == 1 ? dot : (mark & COMPOSITOR_TAB_LIT ? 3 : 1) * UI_DOT * s / 100, across = kind == 1 ? dot : thick;
         int x = n->x - band->x, y = n->y - band->y, w = n->w, h = n->h, start = (m ? h : w) / 2 - along / 2;
-        int at = kind == 1 ? (far ? (m ? w : h) + thick : -thick - dot) : (far ? (m ? w : h) - 2 * thick : thick);
+        int at = far ? (m ? w : h) - 2 * thick : thick;
         unsigned int ink = compositor_ink_role(mark & COMPOSITOR_TAB_ATTENTION ? UI_WARNING : mark & COMPOSITOR_TAB_LIT ? UI_PRIMARY : UI_OUTLINE);
         struct ui_box box;
 
         if (kind == 2 || along <= 0)
                 return;
+        if (kind == 1)
+        {
+                const struct ui_node address_to plate = n->parent >= 0 ? &t->node[n->parent] : band;
+                int p0 = m ? plate->x - band->x : plate->y - band->y, p1 = p0 + (m ? plate->w : plate->h);
+                int n0 = m ? x : y, n1 = n0 + (m ? w : h), hi = p1 - dot > p0 ? p1 - dot : p0;
+                int pos = far ? n1 + (p1 - n1 - dot) / 2 : p0 + (n0 - p0 - dot) / 2;
+                at = taskbar_clamp(pos, p0, hi) - n0;
+        }
         box = m ? (struct ui_box){(x + at) * 256, (y + start) * 256, (x + at + across) * 256, (y + start + along) * 256, 0, 0}
                 : (struct ui_box){(x + start) * 256, (y + at) * 256, (x + start + along) * 256, (y + at + across) * 256, 0, 0};
         box.rx = box.ry = (b32)(across < along ? across : along) * 128;
@@ -1912,14 +1972,31 @@ static int taskbar_draw(const struct taskbar_view *view, unsigned long redo, tas
         if (!only && lit_length > 0 && lit_shown > 0 && lit->row > 0)
         {
                 const struct ui_node address_to tab = null;
+                struct ui_box face;
                 for (int at = 0; view->marks && at < (int)view->count && !tab; at++)
                         if (view->marks[at] & COMPOSITOR_TAB_LIT)
                                 tab = ui_tree_find((struct ui_tree address_to)t, at + 1);
                 if (tab)
                 {
-                        struct ui ui;
-                        struct ui_box face = taskbar_button(view, t, tab), slid = taskbar_face(t, tab, lit_at, lit_length);
+                        struct ui_box slid = taskbar_face(t, tab, lit_at, lit_length);
+                        face = taskbar_button(view, t, tab);
                         face.x0 = slid.x0, face.x1 = slid.x1, face.y0 = slid.y0, face.y1 = slid.y1;
+                }
+                else
+                {
+                        int inset = taskbar_px(TASKBAR_SPEC_INSET, view->scale), px = plate->x - band->x, py = plate->y - band->y;
+                        int span = taskbar_clamp((band->dir ? plate->w : plate->h) - 2 * inset, 1, band->dir ? plate->w : plate->h);
+                        int off = ((band->dir ? plate->w : plate->h) - span) / 2;
+                        b32 from = (b32)(lit_at >> (UI_Q - 8)), to = (b32)((lit_at + lit_length) >> (UI_Q - 8));
+                        face = band->dir ? (struct ui_box){(px + off) * 256, from, (px + off + span) * 256, to, 0, 0}
+                                         : (struct ui_box){from, (py + off) * 256, to, (py + off + span) * 256, 0, 0};
+                        b32 bw = face.x1 - face.x0, bh = face.y1 - face.y0;
+                        b32 most = (bw < bh ? bw : bh) / 2, radius = (b32)taskbar_px(TASKBAR_SPEC_RADIUS, view->scale) * 256;
+                        face.rx = face.ry = radius < most ? radius : most;
+                }
+                if (face.x1 > face.x0 && face.y1 > face.y0)
+                {
+                        struct ui ui;
                         taskbar_glass_ui(&ui, view, t, ground);
                         ui_glass_button(&ui, &face, lit_shown, null);
                 }
@@ -2446,10 +2523,9 @@ static void taskbar_tray_grid_draw(const struct taskbar_view *view, unsigned int
 
                 taskbar_tray_grid_box(cell, box);
                 if (cell == taskbar_tray_menu.hot)
-                        ui_fill(ui, box[0], box[1], box[2], box[3], ui_premultiplied(ui_kit_lit(ui), UI_FULL));
-                if (picture && got == side && box[0] + pad + side <= taskbar_menu.width && box[1] + pad + side <= taskbar_menu.height)
-                        memory_over_u32_rect(pixels + (positive)(box[1] + pad) * pitch + (positive)(box[0] + pad), (positive)pitch, picture, (positive)side,
-                                             (positive)side, (positive)side);
+                        ui_round(ui, box[0], box[1], box[2], box[3], ui_px(ui, UI_RADIUS), ui_premultiplied(ui_kit_lit(ui), UI_FULL));
+                if (picture && got > 0)
+                        taskbar_tray_blit(pixels, pitch, taskbar_menu.width, taskbar_menu.height, box[0] + pad, box[1] + pad, side, side, picture, got);
                 if (compositor_tray_hidden_flag(cell) & COMPOSITOR_TRAY_ATTENTION)
                         ui_kit_dot(ui, box[0] + box[2] - pad - dot / 2, box[1] + pad / 2, compositor_ink_role(UI_WARNING) | 0xff000000u);
         }
@@ -2462,13 +2538,22 @@ static int taskbar_tray_grid_hand(unsigned int type, unsigned int flags, int a, 
 {
         int cell = taskbar_tray_grid_at(x, y), was = taskbar_tray_menu.hot, held = taskbar_tray_menu.held, across = taskbar_tray_menu.across;
 
-        taskbar_menu.dirty = 1;
         if (type == WINDOW_EVENT_MOTION)
-                return taskbar_tray_menu.hot = cell, 0;
+        {
+                if (cell != was)
+                        taskbar_tray_menu.hot = cell, taskbar_menu.dirty = 1;
+                return 0;
+        }
         if (type == WINDOW_EVENT_BUTTON && a >= UI_POINTER_LEFT && a <= UI_POINTER_MIDDLE)
         {
                 if (flags & WINDOW_KEY_DOWN)
+                {
+                        if (held != cell || was != cell)
+                                taskbar_menu.dirty = 1;
                         return taskbar_tray_menu.held = cell, taskbar_tray_menu.button = a, taskbar_tray_menu.hot = cell, 0;
+                }
+                if (held >= 0)
+                        taskbar_menu.dirty = 1;
                 taskbar_tray_menu.held = -1;
                 if (cell < 0 || cell != held || a != taskbar_tray_menu.button || (flags & WINDOW_KEY_CANCEL))
                         return 0;
@@ -2483,9 +2568,11 @@ static int taskbar_tray_grid_hand(unsigned int type, unsigned int flags, int a, 
         if (a == 105 || a == 106 || a == 103 || a == 108 || a == 102 || a == 107)
         {
                 int step = a == 103 ? -across : a == 108 ? across : (a == 105) != (ui_rtl() != 0) ? -1 : 1;
+                int next = was < 0 ? 0 : a == 102 ? 0 : a == 107 ? taskbar_tray_menu.cells - 1 : was + step;
 
-                was = was < 0 ? 0 : a == 102 ? 0 : a == 107 ? taskbar_tray_menu.cells - 1 : was + step;
-                taskbar_tray_menu.hot = was < 0 ? 0 : was >= taskbar_tray_menu.cells ? taskbar_tray_menu.cells - 1 : was;
+                next = next < 0 ? 0 : next >= taskbar_tray_menu.cells ? taskbar_tray_menu.cells - 1 : next;
+                if (next != was)
+                        taskbar_tray_menu.hot = next, taskbar_menu.dirty = 1;
         }
         return 0;
 }
@@ -2516,13 +2603,18 @@ static int taskbar_menu_hand(unsigned int type, unsigned int flags, int a, int b
         if (taskbar_tray_menu.grid)
                 return taskbar_tray_grid_hand(type, flags, a, x, y);
 #endif
+        struct ui_popmenu *m = &taskbar_menu.menu;
+        ui_tree_ready(&m->tree);
+        int hot = m->hot, offset = m->tree.node[0].offset, hover = m->scroll.hover, held = m->scroll.held, down = m->press.down;
         struct window_event event = {type, flags, a, b, 0};
         ui_kit.now = (b64)ui_kit_clock();
-        int answer = ui_popmenu_event(&taskbar_menu.ui, &taskbar_menu.menu, &event, x - taskbar_menu.x, y - taskbar_menu.y);
-        taskbar_menu.dirty = 1;
+        int answer = ui_popmenu_event(&taskbar_menu.ui, m, &event, x - taskbar_menu.x, y - taskbar_menu.y);
+        if (m->hot != hot || m->tree.node[0].offset != offset || m->scroll.hover != hover || m->scroll.held != held ||
+            m->press.down != down || type == WINDOW_EVENT_BUTTON || answer != UI_MENU_NOTHING)
+                taskbar_menu.dirty = 1;
         // A submenu's row chosen (the kit says it is to open): its own id, for its owner to open it (a tray item's menu, a level at a time).
-        if (answer == UI_MENU_OPEN && taskbar_menu.menu.hot >= 0 && taskbar_menu.menu.hot < taskbar_menu.menu.count)
-                answer = taskbar_menu.menu.items[taskbar_menu.menu.hot].id;
+        if (answer == UI_MENU_OPEN && m->hot >= 0 && m->hot < m->count)
+                answer = m->items[m->hot].id;
         return answer == UI_MENU_GONE ? -1 : answer > 0 ? answer : 0;
 }
 
@@ -3129,11 +3221,11 @@ static unsigned int taskbar_pins_tabs(struct taskbar_view *view, unsigned int ro
 {
         unsigned int added = 0;
 
-        taskbar_pins.ghosts = 0;
-        if (compositor.band_at == 0 && ui_apps_fresh((b64)ui_kit_time()))
-                taskbar_pins_read();
         if (compositor.band_at != 0 || !compositor.table)
                 return 0;
+        taskbar_pins.ghosts = 0;
+        if (ui_apps_fresh((b64)ui_kit_time()))
+                taskbar_pins_read();
         if (taskbar_starting.count)
                 memory_zero(taskbar_starting.pinned, sizeof(taskbar_starting.pinned));
         if (taskbar_starting.failed_count)
