@@ -22,8 +22,6 @@
 #define STANDARD_SKIP_PROCESS
 #define STANDARD_SKIP_SIGNAL
 #define STANDARD_SKIP_FORMAT
-#define top_bit_known(value) (63u - (positive)__builtin_clzll((positive)(value)))
-#define bottom_bit_known(value) ((positive)__builtin_ctzll((positive)(value)))
 #include "../src/lib.util.c"
 
 #ifndef SPARE

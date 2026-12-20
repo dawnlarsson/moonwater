@@ -1,7 +1,9 @@
-# Parallel translation units for fs/shell (compiled concurrently by build_spark)
+# Parallel translation units for fs/shell (compiled concurrently by build_spark).
+# Hot TUs (tu_lib.c, shell.c) come before excluded satellite TUs so GNU ld keeps
+# merged SHF_MERGE|SHF_STRINGS pools inside the first 2 MiB hot set.
 programs/tu_lib.c
+programs/shell.c
 programs/tu_ui_asm.c
 programs/tu_audio.c
 programs/tu_dbus.c
 programs/tu_compositor.c
-programs/shell.c

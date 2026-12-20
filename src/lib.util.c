@@ -5732,6 +5732,52 @@ static inline fn digest_close(digest_state address_to digest, p8 address_to out)
 #endif
 
 /*
+        The index of the highest set bit, which is what bsr answers.
+
+        x86_64 has bsr and arm64 has clz, and gcc emits either of them from
+        the builtin. A riscv baseline has neither -- count-leading-zeros lives
+        in Zbb, which is deliberately not in it -- and the builtin there emits
+        a call to a libgcc helper that a -nostdlib link cannot resolve, so
+        that architecture gets the same halving search its own assembly uses.
+        Zero has no highest bit and never arrives: the caller answers it with
+        the one byte digit before asking.
+*/
+static inline INLINE p32 top_bit_known(positive value)
+{
+#if X64 || ARM64
+        return 63 - (p32)__builtin_clzll(value);
+#else
+        p32 top = 0;
+
+        //      One rung to a line, because the ladder is one thought and
+        //      five spellings of it read as five.
+        if (value >> 32) { value >>= 32; top += 32; }
+        if (value >> 16) { value >>= 16; top += 16; }
+        if (value >> 8)  { value >>= 8;  top += 8;  }
+        if (value >> 4)  { value >>= 4;  top += 4;  }
+        if (value >> 2)  { value >>= 2;  top += 2;  }
+        return top + (p32)(value >> 1);
+#endif
+}
+
+/* The index of the lowest set bit of a value that has one, which the codecs'
+   match finders ask of a hash-tag mask. The same rule as top_bit_known: the
+   ISA's own instruction where there is one, the library's routine on the RV64
+   floor, where the builtin is a libgcc call. The codecs are not in the
+   kernel, and the library's routine is not declared there: the riscv64 image
+   did not build for a function nothing in ring 0 calls. */
+#ifndef KERNEL_MODE
+static inline INLINE p32 bottom_bit_known(positive value)
+{
+#if X64 || ARM64
+        return (p32)__builtin_ctzll(value);
+#else
+        return (p32)bits_trailing_zeros(value);
+#endif
+}
+#endif
+
+/*
         The allocator: malloc, free, calloc, realloc, and the aligned pair.
 
         Compiled from lib.util.c after the size specializers and
@@ -8341,52 +8387,6 @@ static inline positive number_known(string_address input,
 static const p8 base_alphabet_known[] =
         "0123456789abcdefghijklmnopqrstuvwxyz"
         "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-
-/*
-        The index of the highest set bit, which is what bsr answers.
-
-        x86_64 has bsr and arm64 has clz, and gcc emits either of them from
-        the builtin. A riscv baseline has neither -- count-leading-zeros lives
-        in Zbb, which is deliberately not in it -- and the builtin there emits
-        a call to a libgcc helper that a -nostdlib link cannot resolve, so
-        that architecture gets the same halving search its own assembly uses.
-        Zero has no highest bit and never arrives: the caller answers it with
-        the one byte digit before asking.
-*/
-static inline INLINE p32 top_bit_known(positive value)
-{
-#if X64 || ARM64
-        return 63 - (p32)__builtin_clzll(value);
-#else
-        p32 top = 0;
-
-        //      One rung to a line, because the ladder is one thought and
-        //      five spellings of it read as five.
-        if (value >> 32) { value >>= 32; top += 32; }
-        if (value >> 16) { value >>= 16; top += 16; }
-        if (value >> 8)  { value >>= 8;  top += 8;  }
-        if (value >> 4)  { value >>= 4;  top += 4;  }
-        if (value >> 2)  { value >>= 2;  top += 2;  }
-        return top + (p32)(value >> 1);
-#endif
-}
-
-/* The index of the lowest set bit of a value that has one, which the codecs'
-   match finders ask of a hash-tag mask. The same rule as top_bit_known: the
-   ISA's own instruction where there is one, the library's routine on the RV64
-   floor, where the builtin is a libgcc call. The codecs are not in the
-   kernel, and the library's routine is not declared there: the riscv64 image
-   did not build for a function nothing in ring 0 calls. */
-#ifndef KERNEL_MODE
-static inline INLINE p32 bottom_bit_known(positive value)
-{
-#if X64 || ARM64
-        return (p32)__builtin_ctzll(value);
-#else
-        return (p32)bits_trailing_zeros(value);
-#endif
-}
-#endif
 
 static inline INLINE positive into_base_known(p8 address_to into,
                                               positive value, positive base,

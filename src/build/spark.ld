@@ -651,22 +651,32 @@ SECTIONS
                 *(.text.wc_row)
                 *(.text.writer_terminal_quoted_name)
                 /* hot_order end */
-                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text.hot .text.hot.*)
-                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text.startup .text.startup.*)
-                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text .text.exit .text.exit.*)
+                /* GNU ld applies EXCLUDE_FILE only to the immediately
+                   following section pattern inside *(...), unlike lld, so
+                   each pattern carries its own exclusion. */
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text.hot)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text.hot.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text.startup)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text.startup.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text.exit)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .text.exit.*)
 
                 *(.moonwater.span_byte)
                 /* The configuration record, which nothing reads at run time
                    and the build looks for in the image: named before
                    .rodata.* so garbage collection cannot take it. */
                 KEEP(*(.rodata.moonwater_config))
-                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .rodata .rodata.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .rodata)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .rodata.*)
                 /* riscv64 puts read only globals of a few bytes here. */
-                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .srodata .srodata.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .srodata)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .srodata.*)
                 /* Tables of pointers that are const and so never written: with the
                    rodata, where a read of one is a fault on a page that is
                    mapped already or a clean one, not a page of .data. */
-                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .data.rel.ro .data.rel.ro.*)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .data.rel.ro)
+                *(EXCLUDE_FILE(*tu_ui_asm.c.o *tu_audio.c.o *tu_dbus.c.o *tu_compositor.c.o *tu_gui.c.o) .data.rel.ro.*)
 
                 /* The routines written in assembly that every command runs,
                    each in a section of its own (ASM_FUNC), first among the
