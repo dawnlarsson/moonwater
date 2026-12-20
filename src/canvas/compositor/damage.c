@@ -325,6 +325,7 @@ static void compositor_glass_touch(const int *rectangle, int damage_by)
 
 static int compositor_visible(int row);
 static void compositor_frame_of(int row, struct compositor_frame *frame);
+static int compositor_output_scale(int at);
 static int compositor_row_scale(int row);
 // Mobile mode draws no decoration on any window: no close or minimise button, no line, no lit line, no bar of a window's own for
 // a press to move it by, and no grip to resize it by (compositor_resizable_axes). Leaving mobile mode gives them back.
@@ -2178,7 +2179,7 @@ static struct taskbar_view compositor_taskbar_view_for(int band)
         memory_zero(&view, sizeof(view));
         // The primary screen's (`taskbar display primary`), or with a band on every screen the one asked of.
         compositor_output_rect(band, &view.x, &view.y, &view.width, &view.height);
-        view.scale = compositor.scale;
+        view.scale = compositor_output_scale(band);
         view.position = taskbar_position();
         view.pixels = band > 0 ? compositor.band_more[band] : compositor.band;
         view.band_bytes = band > 0 ? compositor.band_more_bytes[band] : compositor.band_bytes;
@@ -2249,7 +2250,7 @@ static void compositor_band_frame_for(int band, struct compositor_frame *frame)
 
         memory_copy(marks, compositor.marks, compositor.listing);
         taskbar_band(&view, &x, &y, &width, &height);
-        *frame = (struct compositor_frame){x, y, width, height, compositor.scale, view.pixels,
+        *frame = (struct compositor_frame){x, y, width, height, compositor_output_scale(band), view.pixels,
                                            (unsigned long)width, !view.pixels, marks,
                                            compositor.listing};
         frame->position = view.position;

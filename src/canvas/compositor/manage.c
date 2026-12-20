@@ -384,18 +384,20 @@ static unsigned int compositor_edge_zone(int row, int x, int y)
 }
 
 // The band under (x, y): the bar's own pixels when reach_ok is 0, and with a finger's reach above the bar when it is 1.
-static int compositor_band_test(int x, int y, int reach_ok)
+static int compositor_band_test(int x, int y, int reach_ok, int *on_plate)
 {
         int hit = TASKBAR_HIT_NONE, bands = compositor_bands();
-        int reach = reach_ok && compositor.touching ? COMPOSITOR_FINGER_TARGET * compositor.scale / 100 : 0;
         unsigned int pos = taskbar_position();
 
+        if (on_plate)
+                *on_plate = 0;
         if (taskbar_shift() >= UI_ONE)
                 return TASKBAR_HIT_NONE;
 
         for (compositor.band_at = 0; compositor.band_at < bands && hit == TASKBAR_HIT_NONE; compositor.band_at++)
         {
                 int sx, sy, sw, sh, scale = compositor_output_scale(compositor.band_at), strip;
+                int reach = reach_ok && compositor.touching ? COMPOSITOR_FINGER_TARGET * scale / 100 : 0;
 
                 compositor_output_rect(compositor.band_at, &sx, &sy, &sw, &sh);
                 if (x < sx || x >= sx + sw || y < sy || y >= sy + sh)
@@ -408,6 +410,18 @@ static int compositor_band_test(int x, int y, int reach_ok)
                 hit = taskbar_hit_reach(&view, x, y, reach);
                 if (hit != TASKBAR_HIT_NONE)
                         compositor.band_hit = compositor.band_at;
+                else if (on_plate)
+                {
+                        for (int at = 0, which, px, py, pw, ph, radius;
+                             taskbar_plate(&view, at, &which, &px, &py, &pw, &ph, &radius); at++)
+                                if (x >= px && x < px + pw && y >= py && y < py + ph)
+                                {
+                                        *on_plate = 1;
+                                        break;
+                                }
+                        if (*on_plate)
+                                break;
+                }
         }
         compositor.band_at = 0;
         return hit;
@@ -415,7 +429,7 @@ static int compositor_band_test(int x, int y, int reach_ok)
 
 static int compositor_band_hit(int x, int y)
 {
-        return compositor_band_test(x, y, 1);
+        return compositor_band_test(x, y, 1, 0);
 }
 
 static int compositor_reach_most(void)
@@ -436,7 +450,7 @@ static int compositor_under(int x, int y, int *tab)
 {
         const address_any columns[4] = {compositor.x, compositor.y, compositor.w, compositor.h};
         positive reach, count = compositor.stacked;
-        int menu[4];
+        int menu[4], on_plate = 0;
 
         if (compositor_scenes_point(x, y) || compositor_wall_editor_point(x, y) || taskbar_menu_rect(menu))
         {
@@ -445,8 +459,8 @@ static int compositor_under(int x, int y, int *tab)
         }
         // The bar's own pixels come first, so a window never loses them; a finger's reach above the bar counts only where no
         // window is under the point (below, after the windows).
-        *tab = compositor_band_test(x, y, 0);
-        if (*tab != TASKBAR_HIT_NONE || compositor_peek_point(x, y))
+        *tab = compositor_band_test(x, y, 0, &on_plate);
+        if (*tab != TASKBAR_HIT_NONE || on_plate || compositor_peek_point(x, y))
                 return COMPOSITOR_NONE;
         reach = (positive)compositor_reach_most();
         while (count)
@@ -2283,6 +2297,17 @@ static void compositor_identity_take(int row)
                 compositor_tabs_changed();
 }
 
+static void compositor_motion(void);
+
+static void compositor_pointer_leave(int row)
+{
+        if (row < 0 || row >= (int)compositor_rows_in_use || !compositor.showing[row] || !compositor.table)
+                return;
+        compositor_post(row, WINDOW_EVENT_MOTION, 0, -0x3fff, -0x3fff);
+        if (compositor.told_row == row)
+                compositor.told_row = COMPOSITOR_NONE;
+}
+
 static void compositor_take_first(int row, unsigned int width, unsigned int height, unsigned int front)
 {
         struct windows *table = compositor.table;
@@ -2312,7 +2337,10 @@ static void compositor_take_first(int row, unsigned int width, unsigned int heig
         compositor.showing[row] = 1, compositor.made[row] = ++compositor.next_made;
         if (compositor_popup_first(row))
         {
+                if (compositor.hover >= 0 && compositor.hover != row)
+                        compositor_pointer_leave(compositor.hover), compositor.hover = COMPOSITOR_NONE;
                 compositor_land(row);
+                compositor_motion();
                 return;
         }
         compositor_first_put(row, x, y);
@@ -2489,26 +2517,32 @@ static void compositor_take(int row)
         compositor.front[row] = front;
         if ((table->glass[row] & WINDOW_GLASS) != compositor.glassy[row] && !compositor.layer[row])
                 compositor_glass_turn(row, table->glass[row] & WINDOW_GLASS), damage[2] = 0;
-        if (compositor.asking[row] && width == table->want_width[row] && height == table->want_height[row])
         {
-                compositor.asking[row] = 0;
-                if (compositor.resize != row &&
+                int was_asking = compositor.asking[row];
+
+                if (compositor.asking[row] && width == table->want_width[row] && height == table->want_height[row])
+                        compositor.asking[row] = 0;
+                else if (compositor.asking[row] && compositor.asking[row] <= COMPOSITOR_ASK_UNDER_WAY)
+                        compositor.asking[row]++; // a picture of another size since the ask (compositor_picture_stale)
+                if (compositor.asking[row] > COMPOSITOR_ASK_UNDER_WAY && !compositor.fullscreen[row] &&
+                    compositor.layer[row] != WINDOW_LAYER_BACKGROUND)
+                        compositor.asking[row] = 0;
+                if (!compositor.asking[row] && (width != compositor.w[row] || height != compositor.h[row]) &&
+                    !compositor.fullscreen[row] && compositor.layer[row] != WINDOW_LAYER_BACKGROUND)
+                {
+                        compositor_damage_row(row);
+                        compositor_resize_place(row, width, height);
+                        damage[2] = 0;
+                        if (rows_has(&compositor.fit, row))
+                        {
+                                rows_del(&compositor.fit, row);
+                                if (clock_monotonic_nanoseconds() < compositor.fit_until)
+                                        compositor_fit_row(row);
+                        }
+                }
+                if ((was_asking || compositor.edges[row]) && !compositor.asking[row] && compositor.resize != row &&
                     !(compositor.shared_row >= 0 && (rows_has(&compositor.shared_lo_set, row) || rows_has(&compositor.shared_hi_set, row))))
                         compositor.edges[row] = 0;
-        }
-        else if (compositor.asking[row] && compositor.asking[row] <= COMPOSITOR_ASK_UNDER_WAY)
-                compositor.asking[row]++; // a picture of another size since the ask (compositor_picture_stale)
-        if (!compositor.asking[row] && (width != compositor.w[row] || height != compositor.h[row]))
-        {
-                compositor_damage_row(row);
-                compositor_resize_place(row, width, height);
-                damage[2] = 0;
-                if (rows_has(&compositor.fit, row))
-                {
-                        rows_del(&compositor.fit, row);
-                        if (clock_monotonic_nanoseconds() < compositor.fit_until)
-                                compositor_fit_row(row);
-                }
         }
         if (width != compositor.w[row] || height != compositor.h[row])
                 compositor_stretch(row), damage[2] = 0;

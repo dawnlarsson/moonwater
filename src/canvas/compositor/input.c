@@ -2293,10 +2293,15 @@ int compositor_row_write(const char *path, const char *word)
         return file_write_atomic_at(AT_FDCWD, (string_address)where, line, length, 0644) ? 1 : 0;
 }
 
+static unsigned char compositor_menu_down;
+static int compositor_menu_inside;
+
 static void compositor_menu_close(void)
 {
         int rect[4];
 
+        compositor_menu_down = 0;
+        compositor_menu_inside = 0;
         if (!taskbar_menu_rect(rect))
                 return;
         compositor_tray_menu_gone();
@@ -2313,7 +2318,11 @@ static void compositor_menu_open(int x, int y)
                 return;
         compositor.band_at = band, view = compositor_band_view(), compositor_menu.band = band, compositor_menu.drawn = 0;
         if (slot == TASKBAR_LAUNCHER ? taskbar_menu_open(&view) : taskbar_tab_menu_open(&view, slot))
+        {
+                if (compositor.hover >= 0)
+                        compositor_pointer_leave(compositor.hover), compositor.hover = COMPOSITOR_NONE;
                 compositor_moon_menu_damage();
+        }
         compositor.band_at = 0;
 }
 
@@ -2336,7 +2345,11 @@ static void compositor_desk_menu_open(int x, int y)
         compositor_menu.band = compositor.band_at, compositor_menu.drawn = 0, compositor_desk_screen = screen;
         if (hit ? taskbar_icon_menu_open(&view, x, y, screens[screen], compositor.touching, is_drive, can_open)
                 : taskbar_desk_menu_open(&view, x, y, screens[screen], compositor.touching))
+        {
+                if (compositor.hover >= 0)
+                        compositor_pointer_leave(compositor.hover), compositor.hover = COMPOSITOR_NONE;
                 compositor_moon_menu_damage();
+        }
         compositor.band_at = 0;
 }
 
@@ -2470,6 +2483,7 @@ static void compositor_globe_release(int x, int y)
 // Escape with the globe held: the press is dropped; a latched drag is ended at progress 0, which cancels the overview's drag.
 static void compositor_globe_cancel(void)
 {
+        taskbar_down_set(0, 0);
         if (taskbar_globe_up(1) == 1 && compositor_globe_began)
                 compositor_scenes_drag(COMPOSITOR_SCENES_DRAG_END, compositor_globe_screen, 0, 0);
         compositor_globe_began = 0;
@@ -2481,10 +2495,19 @@ static int compositor_band_hand(unsigned int code, int down)
 
         if (taskbar_menu_rect(rect))
         {
-                if (x >= rect[0] && x < rect[0] + rect[2] && y >= rect[1] && y < rect[1] + rect[3])
-                {
-                        int answer = taskbar_menu_hand(WINDOW_EVENT_BUTTON, down ? WINDOW_KEY_DOWN : 0, (int)code, 0, x, y);
+                int inside = x >= rect[0] && x < rect[0] + rect[2] && y >= rect[1] && y < rect[1] + rect[3];
+                unsigned int bit = code - COMPOSITOR_BTN_LEFT < 8 ? 1u << (code - COMPOSITOR_BTN_LEFT) : 0u;
 
+                if (inside || (!down && (compositor_menu_down & bit)))
+                {
+                        unsigned int flags = down ? WINDOW_KEY_DOWN : (!inside ? WINDOW_KEY_CANCEL : 0u);
+                        int answer;
+
+                        if (down)
+                                compositor_menu_down |= (unsigned char)bit;
+                        else
+                                compositor_menu_down &= (unsigned char)~bit;
+                        answer = taskbar_menu_hand(WINDOW_EVENT_BUTTON, flags, (int)code, 0, x, y);
                         compositor_damage(rect[0], rect[1], rect[2], rect[3]);
                         if (answer < 0)
                                 compositor_menu_close();
@@ -2495,6 +2518,8 @@ static int compositor_band_hand(unsigned int code, int down)
                 if (down)
                         return compositor_menu_close(), 1;
         }
+        else
+                compositor_menu_down = 0;
         if (!down && code == COMPOSITOR_BTN_LEFT && taskbar_globe_held())
                 return compositor_globe_release(x, y), 1;
         return 0;
@@ -2515,8 +2540,16 @@ static void compositor_motion(void)
         if (taskbar_globe_held())
                 compositor_globe_move();
         if (taskbar_menu_rect(rect))
-                taskbar_menu_hand(WINDOW_EVENT_MOTION, 0, 0, 0, compositor.pointer_x, compositor.pointer_y),
-                compositor_damage(rect[0], rect[1], rect[2], rect[3]);
+        {
+                int inside = compositor.pointer_x >= rect[0] && compositor.pointer_x < rect[0] + rect[2] &&
+                             compositor.pointer_y >= rect[1] && compositor.pointer_y < rect[1] + rect[3];
+                if (inside || compositor_menu_inside || compositor_menu_down)
+                        taskbar_menu_hand(WINDOW_EVENT_MOTION, 0, 0, 0, compositor.pointer_x, compositor.pointer_y),
+                        compositor_damage(rect[0], rect[1], rect[2], rect[3]);
+                compositor_menu_inside = inside;
+        }
+        else
+                compositor_menu_inside = 0;
         held = compositor.resize < 0 && compositor.drag < 0 ? compositor.grab : COMPOSITOR_NONE;
         zone = compositor.resize >= 0 || compositor.drag >= 0 || under < 0 || held >= 0 ? 0
                : compositor_edge_zone(under, compositor.pointer_x, compositor.pointer_y);
@@ -2566,13 +2599,28 @@ static void compositor_motion(void)
                 compositor_damage_row(row), compositor_preview(over_scenes ? COMPOSITOR_NONE : row);
                 return;
         }
-        compositor_shared_hover(under), compositor.hover = under;
+        {
+                int prev_hover = compositor.hover;
+
+                compositor_shared_hover(under), compositor.hover = under;
+                if (prev_hover >= 0 && prev_hover != under && prev_hover != compositor.grab &&
+                    !(compositor.touch.gesture.mode == UI_TOUCH_HELD && prev_hover == compositor.touch.hold_row))
+                        compositor_pointer_leave(prev_hover);
+        }
         if (compositor.grab >= 0)
                 compositor_pointer_to(compositor.grab);
         else if (compositor.touch.gesture.mode == UI_TOUCH_HELD && compositor.touch.hold_row >= 0)
                 compositor_pointer_to(compositor.touch.hold_row);
-        else if (under >= 0 && !__atomic_load_n(&compositor.table->hover_off[under], __ATOMIC_ACQUIRE))
-                compositor_pointer_to(under);
+        else if (under >= 0)
+        {
+                int band_h = 36 * compositor_row_scale(under) / 100;
+                int py_rel = compositor.pointer_y - compositor.y[under];
+                int in_header = py_rel >= 0 && py_rel < band_h;
+                int left_header = compositor.told_row == under && compositor.told_y >= 0 && compositor.told_y < band_h;
+
+                if (!__atomic_load_n(&compositor.table->hover_off[under], __ATOMIC_ACQUIRE) || in_header || left_header)
+                        compositor_pointer_to(under);
+        }
         // Deliver pointer motion to the client before the synchronous DRM_MODE_CURSOR ioctl (-15 to -60 us).
         compositor_cursor_move();
         if (compositor.motion_ts && !compositor_cursor_in_scene())
@@ -2708,6 +2756,17 @@ static void compositor_release_as(unsigned int code, int snap, unsigned int flag
         compositor_pointer_press(code, 0);
         if (code == COMPOSITOR_BTN_LEFT)
                 taskbar_down_set(0, 0);
+        if (resized >= 0)
+        {
+                if (compositor.shared_row >= 0)
+                {
+                        for (int r = rows_next(&compositor.shared_lo_set, 0); r >= 0; r = rows_next(&compositor.shared_lo_set, r + 1))
+                                compositor.asking[r] = 0;
+                        for (int r = rows_next(&compositor.shared_hi_set, 0); r >= 0; r = rows_next(&compositor.shared_hi_set, r + 1))
+                                compositor.asking[r] = 0;
+                }
+                compositor.asking[resized] = 0;
+        }
         if (dragged >= 0 && snap && compositor.drag_moved && compositor_scenes_shown())
         {
                 if (compositor_scenes_point(compositor.pointer_x, compositor.pointer_y))
@@ -3030,6 +3089,8 @@ static void compositor_button(unsigned int code, int down)
         int under, tab, alt = (compositor_modifiers() & WINDOW_KEY_ALT) != 0, up;
         struct compositor_rows roots;
 
+        if (!down && code == COMPOSITOR_BTN_LEFT)
+                taskbar_down_set(0, 0);
         if (!down && code == COMPOSITOR_BTN_LEFT && taskbar_globe_held())
         {
                 compositor_pointer_clamp();
@@ -3065,10 +3126,17 @@ static void compositor_button(unsigned int code, int down)
         compositor_menu_roots(&roots);
         if (compositor_popups_close(-1, -1)) { compositor_cancel_holds(&roots); return; }
         up = compositor_launcher_row();
-        for (int r = 0; r < (int)compositor_rows_in_use; r++)
-                if (compositor.showing[r] && (compositor.asks[r] & WINDOW_DISMISS) &&
-                    !compositor_in_row(r, compositor.pointer_x, compositor.pointer_y))
-                        compositor_close(r);
+        {
+                int dismissed = 0;
+
+                for (int r = 0; r < (int)compositor_rows_in_use; r++)
+                        if (compositor_visible(r) && !(compositor.state[r] & WINDOW_CLOSING) &&
+                            (compositor.asks[r] & WINDOW_DISMISS) &&
+                            !compositor_in_row(r, compositor.pointer_x, compositor.pointer_y))
+                                compositor_close(r), dismissed = 1;
+                if (dismissed && tab == TASKBAR_HIT_NONE)
+                        return;
+        }
         if (compositor_button_band(tab, code, up))
                 return;
         if (under < 0 && tab == TASKBAR_HIT_NONE && icons_press(code, compositor.pointer_x, compositor.pointer_y))
@@ -3370,12 +3438,27 @@ static int compositor_wheel_turn(int v120)
 
 static void compositor_wheel(int v120, int horizontal, unsigned int flags)
 {
-        int row = compositor.grab, wx = compositor.pointer_x, wy = compositor.pointer_y;
+        int row = compositor.grab, wx = compositor.pointer_x, wy = compositor.pointer_y, rect[4];
 
         flags |= compositor_modifiers() & (WINDOW_KEY_SHIFT | WINDOW_KEY_CONTROL | WINDOW_KEY_ALT);
         compositor_pointer_clamp();
         if (row < 0)
         {
+                if (taskbar_menu_rect(rect) && compositor.pointer_x >= rect[0] && compositor.pointer_x < rect[0] + rect[2] &&
+                    compositor.pointer_y >= rect[1] && compositor.pointer_y < rect[1] + rect[3])
+                {
+                        if (compositor_tray_wheel_over(TASKBAR_HIT_NONE, compositor.pointer_x, compositor.pointer_y, v120, horizontal))
+                                return;
+                        {
+                                int turn = compositor.touching ? v120 : compositor_wheel_turn(v120);
+                                int answer = taskbar_menu_hand(WINDOW_EVENT_WHEEL, flags, turn, horizontal, compositor.pointer_x, compositor.pointer_y);
+
+                                compositor_damage(rect[0], rect[1], rect[2], rect[3]);
+                                if (answer < 0)
+                                        compositor_menu_close();
+                        }
+                        return;
+                }
                 int over = compositor_band_hit(compositor.pointer_x, compositor.pointer_y), turns;
                 static int strip_notch, vol_notch;
 

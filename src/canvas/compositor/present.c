@@ -1620,12 +1620,11 @@ static unsigned int present_bands_pass(struct compositor_frame *frames, unsigned
                 return 0;
         int stale = taskbar_stale(), bands = compositor_bands();
         const unsigned int *saved_direct_pixels = 0;
-        struct compositor_frame band, band_kept[WINDOWS_OUTPUTS];
-        struct taskbar_view view_kept[WINDOWS_OUTPUTS];
         unsigned int added = 0;
 
         for (int band_idx = 0; band_idx < bands; band_idx++)
         {
+                struct compositor_frame band;
                 struct taskbar_view view;
                 unsigned long redo = stale ? COMPOSITOR_TABS_ALL : 0;
                 unsigned char solid;
@@ -1634,59 +1633,48 @@ static unsigned int present_bands_pass(struct compositor_frame *frames, unsigned
                 compositor.band_at = band_idx;
                 compositor_band_frame_for(band_idx, &band);
                 view = compositor_taskbar_view_for(band_idx);
-                if ((unsigned int)band_idx < WINDOWS_OUTPUTS)
-                        band_kept[band_idx] = band, view_kept[band_idx] = view;
                 solid = (unsigned char)compositor_band_covers(frames, windows, &band);
                 if (solid != compositor_band_solid[at])
                         compositor_band_solid[at] = solid, redo = COMPOSITOR_TABS_ALL;
                 if (!redo && view.pixels)
                         redo = taskbar_meets(&view, compositor.damage, compositor.damages, solid);
-                if (!redo)
-                        continue;
-                if (!solid && stay_live_direct && !saved_direct_pixels && windows)
+                if (redo)
                 {
-                        unsigned int which = compositor.front[direct] & 1u;
-                        unsigned int *stage = compositor_direct_stage_ready();
-
-                        if (stage)
+                        if (!solid && stay_live_direct && !saved_direct_pixels && windows)
                         {
-                                unsigned long stride = (unsigned long)compositor_stride();
-                                const int *old = compositor.under_rect[which];
-                                int down = compositor_glass_reach(COMPOSITOR_GLASS_DOWN) + ((COMPOSITOR_GLASS_LEVELS + 1) << COMPOSITOR_GLASS_LEVELS);
-                                int y0 = band.y - down, y1 = band.y + band.height + down;
+                                unsigned int which = compositor.front[direct] & 1u;
+                                unsigned int *stage = compositor_direct_stage_ready();
 
-                                if (old[3] > old[1])
+                                if (stage)
                                 {
-                                        if (old[1] < y0) y0 = old[1];
-                                        if (old[3] > y1) y1 = old[3];
+                                        unsigned long stride = (unsigned long)compositor_stride();
+                                        const int *old = compositor.under_rect[which];
+                                        int down = compositor_glass_reach(COMPOSITOR_GLASS_DOWN) + ((COMPOSITOR_GLASS_LEVELS + 1) << COMPOSITOR_GLASS_LEVELS);
+                                        int y0 = band.y - down, y1 = band.y + band.height + down;
+
+                                        if (old[3] > old[1])
+                                        {
+                                                if (old[1] < y0) y0 = old[1];
+                                                if (old[3] > y1) y1 = old[3];
+                                        }
+                                        if (y0 < 0) y0 = 0;
+                                        if (y1 > compositor.height) y1 = compositor.height;
+                                        saved_direct_pixels = frames[windows - 1].pixels;
+                                        if (y1 > y0)
+                                                memory_copy(stage + (unsigned long)y0 * stride, saved_direct_pixels + (unsigned long)y0 * stride,
+                                                            (unsigned long)(y1 - y0) * stride * 4);
+                                        memory_copy_rect_u32(stage + (unsigned long)old[1] * stride + (unsigned long)old[0], stride,
+                                                             compositor.under[which], (unsigned long)(old[2] - old[0]),
+                                                             (unsigned long)(old[2] - old[0]), (unsigned long)(old[3] - old[1]));
+                                        frames[windows - 1].pixels = stage;
                                 }
-                                if (y0 < 0) y0 = 0;
-                                if (y1 > compositor.height) y1 = compositor.height;
-                                saved_direct_pixels = frames[windows - 1].pixels;
-                                if (y1 > y0)
-                                        memory_copy(stage + (unsigned long)y0 * stride, saved_direct_pixels + (unsigned long)y0 * stride,
-                                                    (unsigned long)(y1 - y0) * stride * 4);
-                                memory_copy_rect_u32(stage + (unsigned long)old[1] * stride + (unsigned long)old[0], stride,
-                                                     compositor.under[which], (unsigned long)(old[2] - old[0]),
-                                                     (unsigned long)(old[2] - old[0]), (unsigned long)(old[3] - old[1]));
-                                frames[windows - 1].pixels = stage;
                         }
+                        compositor_band_draw_for(band_idx, frames, windows, redo);
                 }
-                compositor_band_draw_for(band_idx, frames, windows, redo);
+                added += compositor_panel_tabs_with(&view, &band, &frames[windows + added]);
         }
         if (saved_direct_pixels && windows)
                 frames[windows - 1].pixels = saved_direct_pixels;
-        for (int band_idx = 0; band_idx < bands; band_idx++)
-        {
-                struct taskbar_view view;
-
-                compositor.band_at = band_idx;
-                if ((unsigned int)band_idx < WINDOWS_OUTPUTS)
-                        band = band_kept[band_idx], view = view_kept[band_idx];
-                else
-                        compositor_band_frame_for(band_idx, &band), view = compositor_taskbar_view_for(band_idx);
-                added += compositor_panel_tabs_with(&view, &band, &frames[windows + added]);
-        }
         compositor.band_at = 0;
         return added;
 }

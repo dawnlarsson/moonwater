@@ -468,7 +468,7 @@ static fn check_take(void)
                                 taskbar_band(&view, &bx, &by, &bw, &bh);
                         }
                         compositor.band_at = 0;
-                        hit = compositor_band_test(bx + bw / 2, by + 4, 0);
+                        hit = compositor_band_test(bx + bw / 2, by + 4, 0, 0);
                         taskbar.all = all_was;
                         check("compositor COMP-007: compositor_band_test hits taskbar on lower-DPI secondary output rendered at global scale",
                               bh > 0 && hit != TASKBAR_HIT_NONE);
