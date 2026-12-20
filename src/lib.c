@@ -38944,7 +38944,9 @@ __asm__(
     "xor a5, a5, s1\n   ld s1, 40(t0)\n   xor a5, a5, s1\n   sd a5, 40(t0)\n   xor a6, a6, s2\n   ld s2, 48(t0)\n   xor a6, a6, s2\n   sd a6, 48(t0)\n"
     "xor a7, a7, s3\n   ld s3, 56(t0)\n   xor a7, a7, s3\n   sd a7, 56(t0)\n   ld t0, 120(sp)\n   bnez t0, " ASM_LABEL(blake2b_blocks_rv_block) "\n   ld ra, 0(sp)\n   ld s0, 8(sp)\n"
     "ld s1, 16(sp)\n   ld s2, 24(sp)\n   ld s3, 32(sp)\n   ld s4, 40(sp)\n   ld s5, 48(sp)\n   ld s6, 56(sp)\n   ld s7, 64(sp)\n   ld s8, 72(sp)\n"
-    "ld s9, 80(sp)\n   ld s10, 88(sp)\n   ld s11, 96(sp)\n   addi sp, sp, 192\n"
+    "ld s9, 80(sp)\n   ld s10, 88(sp)\n   ld s11, 96(sp)\n"
+    "sd zero, 104(sp)\n   sd zero, 112(sp)\n   sd zero, 120(sp)\n   sd zero, 128(sp)\n"
+    "sd zero, 136(sp)\n   sd zero, 144(sp)\n   sd zero, 152(sp)\n   sd zero, 160(sp)\n   sd zero, 168(sp)\n   sd zero, 176(sp)\n   addi sp, sp, 192\n"
     "" ASM_LABEL(blake2b_blocks_rv_none) ":\n" ASM_RET
 #ifndef KERNEL_MODE
     ".balign 16\n"

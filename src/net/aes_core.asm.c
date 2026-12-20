@@ -312,23 +312,24 @@ __asm__(
         "push rbx\n   push rbp\n   push r12\n   push r13\n   push r14\n   push r15\n"
         "mov r12, rdi\n   mov r13, rsi\n"
 #endif
-        "mov r14d, [r12]\n   mov r15d, [r12 + 4]\n   mov ebx, [r12 + 8]\n   mov ebp, [r12 + 12]\n"
+        "sub rsp, 24\n   mov r14d, [r12]\n   mov r15d, [r12 + 4]\n   mov ebx, [r12 + 8]\n   mov ebp, [r12 + 12]\n"
         "mov [r13], r14d\n   mov [r13 + 4], r15d\n   mov [r13 + 8], ebx\n   mov [r13 + 12], ebp\n"
         "add r13, 16\n   mov r12d, 1\n"
-        "1:  mov eax, ebp\n   ror eax, 8\n   push rax\n   xor eax, eax\n   push rax\n   xor edx, edx\n"
-        "2:  mov eax, [rsp + 8]\n   mov ecx, edx\n   shr eax, cl\n   push rdx\n"
+        "1:  mov eax, ebp\n   ror eax, 8\n   mov [rsp + 8], rax\n   xor eax, eax\n   mov [rsp], rax\n   xor edx, edx\n"
+        "2:  mov eax, [rsp + 8]\n   mov ecx, edx\n   shr eax, cl\n   mov [rsp + 16], rdx\n"
 #if defined(_WIN32)
         "movzx ecx, al\n"
 #else
         "movzx edi, al\n"
 #endif
-        "call " AC_SYM(aes_core_sbox_byte) "\n   pop rdx\n   mov ecx, edx\n   shl eax, cl\n   or [rsp], eax\n"
+        "call " AC_SYM(aes_core_sbox_byte) "\n   mov rdx, [rsp + 16]\n   mov ecx, edx\n   shl eax, cl\n   or [rsp], eax\n"
         "add edx, 8\n   cmp edx, 32\n   jb 2b\n"
-        "pop rax\n   add rsp, 8\n   xor eax, r12d\n"
+        "mov eax, [rsp]\n   xor eax, r12d\n"
         "xor r14d, eax\n   xor r15d, r14d\n   xor ebx, r15d\n   xor ebp, ebx\n"
         "mov [r13], r14d\n   mov [r13 + 4], r15d\n   mov [r13 + 8], ebx\n   mov [r13 + 12], ebp\n   add r13, 16\n"
         "mov eax, r12d\n   shr eax, 7\n   neg eax\n   and eax, 0x1b\n   shl r12d, 1\n   xor r12d, eax\n   and r12d, 0xff\n"
         "cmp r12d, 0x6c\n   jne 1b\n"
+        "xor eax, eax\n   mov [rsp], rax\n   mov [rsp + 8], rax\n   mov [rsp + 16], rax\n   add rsp, 24\n"
         "pop r15\n   pop r14\n   pop r13\n   pop r12\n   pop rbp\n   pop rbx\n"
         "9:  " AC_ASM_RET
         AC_ASM_END(aes_core_128_expand)

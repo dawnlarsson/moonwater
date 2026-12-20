@@ -307,6 +307,14 @@
 
 #endif /* !LIB_ASM_H */
 
+#ifndef UI_ASM_OFFSET
+#ifdef offset_of
+#define UI_ASM_OFFSET(T, M) offset_of(T, M)
+#else
+#define UI_ASM_OFFSET(T, M) ((ui_u64)&(((T *)0)->M))
+#endif
+#endif
+
 #ifndef LIB_UI_H
 #define LIB_UI_H
 
@@ -376,10 +384,10 @@ struct ui_op_list {
 _Static_assert(sizeof(struct ui_bezier) == 48, "struct ui_bezier must be 48 bytes");
 _Static_assert(sizeof(struct ui_click) == 24, "struct ui_click must be 24 bytes");
 _Static_assert(sizeof(struct ui_op_list) == 32, "struct ui_op_list must be 32 bytes");
-_Static_assert(__builtin_offsetof(struct ui_op_list, ops)   ==  0, "ops offset");
-_Static_assert(__builtin_offsetof(struct ui_op_list, count) ==  8, "count offset");
-_Static_assert(__builtin_offsetof(struct ui_op_list, cap)   == 12, "cap offset");
-_Static_assert(__builtin_offsetof(struct ui_op_list, dx0)   == 16, "dx0 offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_op_list, ops)   ==  0, "ops offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_op_list, count) ==  8, "count offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_op_list, cap)   == 12, "cap offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_op_list, dx0)   == 16, "dx0 offset");
 
 ui_i64 ui_qdiv(ui_i64 a, ui_i64 b);
 ui_i64 ui_progress(ui_i64 elapsed, ui_i64 duration);
@@ -2348,11 +2356,11 @@ struct ui_scroll_geom {
 };
 
 _Static_assert(sizeof(struct ui_scroll_geom) == 24, "struct ui_scroll_geom must be 24 bytes");
-_Static_assert(__builtin_offsetof(struct ui_scroll_geom, track_top) == 0,  "track_top offset");
-_Static_assert(__builtin_offsetof(struct ui_scroll_geom, track_len) == 4,  "track_len offset");
-_Static_assert(__builtin_offsetof(struct ui_scroll_geom, view)      == 8,  "view offset");
-_Static_assert(__builtin_offsetof(struct ui_scroll_geom, content)   == 12, "content offset");
-_Static_assert(__builtin_offsetof(struct ui_scroll_geom, min_len)   == 16, "min_len offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll_geom, track_top) == 0,  "track_top offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll_geom, track_len) == 4,  "track_len offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll_geom, view)      == 8,  "view offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll_geom, content)   == 12, "content offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll_geom, min_len)   == 16, "min_len offset");
 
 ui_i64 ui_body_decay(ui_i64 q);
 ui_i64 ui_exp_neg(ui_i64 x);
@@ -4548,17 +4556,17 @@ struct ui_token_span {
 };
 
 _Static_assert(sizeof(struct ui_select_range) == 40, "struct ui_select_range must be 40 bytes");
-_Static_assert(__builtin_offsetof(struct ui_select_range, start)    ==  0, "start offset");
-_Static_assert(__builtin_offsetof(struct ui_select_range, finish)      ==  8, "end offset");
-_Static_assert(__builtin_offsetof(struct ui_select_range, anchor)   == 16, "anchor offset");
-_Static_assert(__builtin_offsetof(struct ui_select_range, active)   == 24, "active offset");
-_Static_assert(__builtin_offsetof(struct ui_select_range, empty)    == 32, "empty offset");
-_Static_assert(__builtin_offsetof(struct ui_select_range, reversed) == 36, "reversed offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_select_range, start)    ==  0, "start offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_select_range, finish)      ==  8, "end offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_select_range, anchor)   == 16, "anchor offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_select_range, active)   == 24, "active offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_select_range, empty)    == 32, "empty offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_select_range, reversed) == 36, "reversed offset");
 
 _Static_assert(sizeof(struct ui_token_span) == 24, "struct ui_token_span must be 24 bytes");
-_Static_assert(__builtin_offsetof(struct ui_token_span, start)  ==  0, "start offset");
-_Static_assert(__builtin_offsetof(struct ui_token_span, label)  ==  8, "label offset");
-_Static_assert(__builtin_offsetof(struct ui_token_span, finish) == 16, "finish offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_token_span, start)  ==  0, "start offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_token_span, label)  ==  8, "label offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_token_span, finish) == 16, "finish offset");
 
 ui_u64 ui_text_utf8_count(const ui_u8 *bytes, ui_u64 len);
 ui_u64 ui_text_utf8_next(const ui_u8 *bytes, ui_u64 len, ui_u64 off);
@@ -5329,10 +5337,10 @@ struct ui_menu_row {
 };
 
 _Static_assert(sizeof(struct ui_menu_row) == 16, "struct ui_menu_row must be 16 bytes");
-_Static_assert(__builtin_offsetof(struct ui_menu_row, y0)    ==  0, "y0 offset");
-_Static_assert(__builtin_offsetof(struct ui_menu_row, y1)    ==  4, "y1 offset");
-_Static_assert(__builtin_offsetof(struct ui_menu_row, flags) ==  8, "flags offset");
-_Static_assert(__builtin_offsetof(struct ui_menu_row, id)    == 12, "id offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_row, y0)    ==  0, "y0 offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_row, y1)    ==  4, "y1 offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_row, flags) ==  8, "flags offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_row, id)    == 12, "id offset");
 
 ui_i64 ui_range_ratio(ui_i64 low, ui_i64 high, ui_i64 value);
 ui_i64 ui_range_snap(ui_i64 low, ui_i64 high, ui_i64 step, ui_i64 value);
@@ -7232,10 +7240,10 @@ struct ui_touch_pinch {
 };
 
 _Static_assert(sizeof(struct ui_touch_pinch) == 16, "struct ui_touch_pinch must be 16 bytes");
-_Static_assert(__builtin_offsetof(struct ui_touch_pinch, mid_x)     ==  0, "mid_x offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_pinch, mid_y)     ==  4, "mid_y offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_pinch, span)      ==  8, "span offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_pinch, scale_q16) == 12, "scale_q16 offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_pinch, mid_x)     ==  0, "mid_x offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_pinch, mid_y)     ==  4, "mid_y offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_pinch, span)      ==  8, "span offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_pinch, scale_q16) == 12, "scale_q16 offset");
 
 ui_i32 ui_touch_past_slop(ui_i32 x0, ui_i32 y0, ui_i32 x1, ui_i32 y1, ui_i32 slop_px, ui_i32 scale_pct);
 void   ui_touch_pinch_metrics(ui_i32 x0, ui_i32 y0, ui_i32 x1, ui_i32 y1, ui_i32 ref_span, ui_i32 min_span, struct ui_touch_pinch *out);
@@ -8498,12 +8506,12 @@ struct ui_bidi_state {
 
 _Static_assert(sizeof(unsigned short) == 2, "unsigned short must be 2 bytes");
 _Static_assert(sizeof(struct ui_bidi_state) == 52232, "struct ui_bidi_state size");
-_Static_assert(__builtin_offsetof(struct ui_bidi_state, code)  == 0,     "code offset");
-_Static_assert(__builtin_offsetof(struct ui_bidi_state, at)    == 16384, "at offset");
-_Static_assert(__builtin_offsetof(struct ui_bidi_state, type)  == 40964, "type offset");
-_Static_assert(__builtin_offsetof(struct ui_bidi_state, kind)  == 45060, "kind offset");
-_Static_assert(__builtin_offsetof(struct ui_bidi_state, n)     == 49156, "n offset");
-_Static_assert(__builtin_offsetof(struct ui_bidi_state, shown) == 49160, "shown offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_bidi_state, code)  == 0,     "code offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_bidi_state, at)    == 16384, "at offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_bidi_state, type)  == 40964, "type offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_bidi_state, kind)  == 45060, "kind offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_bidi_state, n)     == 49156, "n offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_bidi_state, shown) == 49160, "shown offset");
 
 extern struct ui_bidi_state ui_bidi;
 
@@ -9929,49 +9937,49 @@ enum ui_edge_verdict {
 
 _Static_assert(sizeof(enum ui_touch_kind) == 4, "enum ui_touch_kind must be 4 bytes");
 _Static_assert(sizeof(struct ui_touch_event) == 24, "struct ui_touch_event must be 24 bytes");
-_Static_assert(__builtin_offsetof(struct ui_touch_event, kind)       ==  0, "event.kind offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_event, x)          ==  4, "event.x offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_event, y)          ==  8, "event.y offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_event, v120)       == 12, "event.v120 offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_event, horizontal) == 16, "event.horizontal offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_event, scale)      == 20, "event.scale offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_event, kind)       ==  0, "event.kind offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_event, x)          ==  4, "event.x offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_event, y)          ==  8, "event.y offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_event, v120)       == 12, "event.v120 offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_event, horizontal) == 16, "event.horizontal offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_event, scale)      == 20, "event.scale offset");
 
 _Static_assert(sizeof(struct ui_touch_out) == 292, "struct ui_touch_out must be 292 bytes");
-_Static_assert(__builtin_offsetof(struct ui_touch_out, count) == 0, "out.count offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_out, event) == 4, "out.event offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_out, count) == 0, "out.count offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_out, event) == 4, "out.event offset");
 
 _Static_assert(sizeof(struct ui_touch) == 88, "struct ui_touch must be 88 bytes");
-_Static_assert(__builtin_offsetof(struct ui_touch, mode)        ==  0, "touch.mode offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, first)       ==  4, "touch.first offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, count)       ==  8, "touch.count offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, tcount)      == 12, "touch.tcount offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, moved)       == 16, "touch.moved offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, two_moved)   == 20, "touch.two_moved offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, pending)     == 24, "touch.pending offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, turned)      == 28, "touch.turned offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, start_x)     == 32, "touch.start_x offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, start_y)     == 36, "touch.start_y offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, mid_x)       == 40, "touch.mid_x offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, mid_y)       == 44, "touch.mid_y offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, left_x)      == 48, "touch.left_x offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, left_y)      == 52, "touch.left_y offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, span_ref)    == 56, "touch.span_ref offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, span_now)    == 60, "touch.span_now offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, pinching)    == 64, "touch.pinching offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, pinch_scale) == 68, "touch.pinch_scale offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, start)       == 72, "touch.start offset");
-_Static_assert(__builtin_offsetof(struct ui_touch, two_at)      == 80, "touch.two_at offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, mode)        ==  0, "touch.mode offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, first)       ==  4, "touch.first offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, count)       ==  8, "touch.count offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, tcount)      == 12, "touch.tcount offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, moved)       == 16, "touch.moved offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, two_moved)   == 20, "touch.two_moved offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, pending)     == 24, "touch.pending offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, turned)      == 28, "touch.turned offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, start_x)     == 32, "touch.start_x offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, start_y)     == 36, "touch.start_y offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, mid_x)       == 40, "touch.mid_x offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, mid_y)       == 44, "touch.mid_y offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, left_x)      == 48, "touch.left_x offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, left_y)      == 52, "touch.left_y offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, span_ref)    == 56, "touch.span_ref offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, span_now)    == 60, "touch.span_now offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, pinching)    == 64, "touch.pinching offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, pinch_scale) == 68, "touch.pinch_scale offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, start)       == 72, "touch.start offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch, two_at)      == 80, "touch.two_at offset");
 
 _Static_assert(sizeof(struct ui_touch_frame) == 184, "struct ui_touch_frame must be 184 bytes");
-_Static_assert(__builtin_offsetof(struct ui_touch_frame, id)        ==   0, "frame.id offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_frame, was)       ==  40, "frame.was offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_frame, x)         ==  80, "frame.x offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_frame, y)         == 120, "frame.y offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_frame, pointer_x) == 160, "frame.pointer_x offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_frame, pointer_y) == 164, "frame.pointer_y offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_frame, busy)      == 168, "frame.busy offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_frame, scale)     == 172, "frame.scale offset");
-_Static_assert(__builtin_offsetof(struct ui_touch_frame, now)       == 176, "frame.now offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_frame, id)        ==   0, "frame.id offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_frame, was)       ==  40, "frame.was offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_frame, x)         ==  80, "frame.x offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_frame, y)         == 120, "frame.y offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_frame, pointer_x) == 160, "frame.pointer_x offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_frame, pointer_y) == 164, "frame.pointer_y offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_frame, busy)      == 168, "frame.busy offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_frame, scale)     == 172, "frame.scale offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_touch_frame, now)       == 176, "frame.now offset");
 
 extern ui_i64 ui_hold_ns;
 
@@ -11364,39 +11372,39 @@ struct doc_cursor {
 
 #ifndef STANDARD_MODERN_C
 _Static_assert(sizeof(struct doc_sums) == 40, "struct doc_sums must be 40 bytes");
-_Static_assert(__builtin_offsetof(struct doc_sums, bytes) == 0,  "doc_sums.bytes");
-_Static_assert(__builtin_offsetof(struct doc_sums, lf)    == 8,  "doc_sums.lf");
-_Static_assert(__builtin_offsetof(struct doc_sums, cr)    == 16, "doc_sums.cr");
-_Static_assert(__builtin_offsetof(struct doc_sums, pairs) == 24, "doc_sums.pairs");
-_Static_assert(__builtin_offsetof(struct doc_sums, edge)  == 32, "doc_sums.edge");
+_Static_assert(UI_ASM_OFFSET(struct doc_sums, bytes) == 0,  "doc_sums.bytes");
+_Static_assert(UI_ASM_OFFSET(struct doc_sums, lf)    == 8,  "doc_sums.lf");
+_Static_assert(UI_ASM_OFFSET(struct doc_sums, cr)    == 16, "doc_sums.cr");
+_Static_assert(UI_ASM_OFFSET(struct doc_sums, pairs) == 24, "doc_sums.pairs");
+_Static_assert(UI_ASM_OFFSET(struct doc_sums, edge)  == 32, "doc_sums.edge");
 
 _Static_assert(sizeof(struct doc_node) == 80, "struct doc_node must be 80 bytes");
-_Static_assert(__builtin_offsetof(struct doc_node, left)      == 0,  "doc_node.left");
-_Static_assert(__builtin_offsetof(struct doc_node, right)     == 4,  "doc_node.right");
-_Static_assert(__builtin_offsetof(struct doc_node, priority)  == 8,  "doc_node.priority");
-_Static_assert(__builtin_offsetof(struct doc_node, length)    == 12, "doc_node.length");
-_Static_assert(__builtin_offsetof(struct doc_node, start)     == 16, "doc_node.start");
-_Static_assert(__builtin_offsetof(struct doc_node, lf)        == 24, "doc_node.lf");
-_Static_assert(__builtin_offsetof(struct doc_node, cr)        == 28, "doc_node.cr");
-_Static_assert(__builtin_offsetof(struct doc_node, pairs)     == 32, "doc_node.pairs");
-_Static_assert(__builtin_offsetof(struct doc_node, buffer)    == 36, "doc_node.buffer");
-_Static_assert(__builtin_offsetof(struct doc_node, edge)      == 37, "doc_node.edge");
-_Static_assert(__builtin_offsetof(struct doc_node, sum.bytes) == 40, "doc_node.sum.bytes");
-_Static_assert(__builtin_offsetof(struct doc_node, sum.lf)    == 48, "doc_node.sum.lf");
-_Static_assert(__builtin_offsetof(struct doc_node, sum.cr)    == 56, "doc_node.sum.cr");
-_Static_assert(__builtin_offsetof(struct doc_node, sum.pairs) == 64, "doc_node.sum.pairs");
-_Static_assert(__builtin_offsetof(struct doc_node, sum.edge)  == 72, "doc_node.sum.edge");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, left)      == 0,  "doc_node.left");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, right)     == 4,  "doc_node.right");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, priority)  == 8,  "doc_node.priority");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, length)    == 12, "doc_node.length");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, start)     == 16, "doc_node.start");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, lf)        == 24, "doc_node.lf");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, cr)        == 28, "doc_node.cr");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, pairs)     == 32, "doc_node.pairs");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, buffer)    == 36, "doc_node.buffer");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, edge)      == 37, "doc_node.edge");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, sum.bytes) == 40, "doc_node.sum.bytes");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, sum.lf)    == 48, "doc_node.sum.lf");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, sum.cr)    == 56, "doc_node.sum.cr");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, sum.pairs) == 64, "doc_node.sum.pairs");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, sum.edge)  == 72, "doc_node.sum.edge");
 
-_Static_assert(__builtin_offsetof(struct doc, original) == 0,  "doc.original");
-_Static_assert(__builtin_offsetof(struct doc, added)    == 16, "doc.added");
-_Static_assert(__builtin_offsetof(struct doc, nodes)    == 40, "doc.nodes");
-_Static_assert(__builtin_offsetof(struct doc, root)     == 64, "doc.root");
+_Static_assert(UI_ASM_OFFSET(struct doc, original) == 0,  "doc.original");
+_Static_assert(UI_ASM_OFFSET(struct doc, added)    == 16, "doc.added");
+_Static_assert(UI_ASM_OFFSET(struct doc, nodes)    == 40, "doc.nodes");
+_Static_assert(UI_ASM_OFFSET(struct doc, root)     == 64, "doc.root");
 
 _Static_assert(sizeof(struct doc_cursor) == 784, "struct doc_cursor must be 784 bytes");
-_Static_assert(__builtin_offsetof(struct doc_cursor, stack)  == 0,   "doc_cursor.stack");
-_Static_assert(__builtin_offsetof(struct doc_cursor, depth)  == 768, "doc_cursor.depth");
-_Static_assert(__builtin_offsetof(struct doc_cursor, tree)   == 772, "doc_cursor.tree");
-_Static_assert(__builtin_offsetof(struct doc_cursor, offset) == 776, "doc_cursor.offset");
+_Static_assert(UI_ASM_OFFSET(struct doc_cursor, stack)  == 0,   "doc_cursor.stack");
+_Static_assert(UI_ASM_OFFSET(struct doc_cursor, depth)  == 768, "doc_cursor.depth");
+_Static_assert(UI_ASM_OFFSET(struct doc_cursor, tree)   == 772, "doc_cursor.tree");
+_Static_assert(UI_ASM_OFFSET(struct doc_cursor, offset) == 776, "doc_cursor.offset");
 
 #endif
 doc_u64 doc_breaks(const struct doc_sums *sums);
@@ -14947,10 +14955,10 @@ struct ui_moon_ink {
 #endif
 
 _Static_assert(sizeof(struct ui_moon_ink) == 16, "struct ui_moon_ink must be 16 bytes");
-_Static_assert(__builtin_offsetof(struct ui_moon_ink, a) == 0,  "ui_moon_ink.a");
-_Static_assert(__builtin_offsetof(struct ui_moon_ink, r) == 4,  "ui_moon_ink.r");
-_Static_assert(__builtin_offsetof(struct ui_moon_ink, g) == 8,  "ui_moon_ink.g");
-_Static_assert(__builtin_offsetof(struct ui_moon_ink, b) == 12, "ui_moon_ink.b");
+_Static_assert(UI_ASM_OFFSET(struct ui_moon_ink, a) == 0,  "ui_moon_ink.a");
+_Static_assert(UI_ASM_OFFSET(struct ui_moon_ink, r) == 4,  "ui_moon_ink.r");
+_Static_assert(UI_ASM_OFFSET(struct ui_moon_ink, g) == 8,  "ui_moon_ink.g");
+_Static_assert(UI_ASM_OFFSET(struct ui_moon_ink, b) == 12, "ui_moon_ink.b");
 
 /* Moon SDF / Inks / Lighting / Projection / Hash */
 struct ui_moon_ink ui_moon_ink_of(ui_u32 argb);
@@ -16047,18 +16055,18 @@ struct ui_columns {
 
 _Static_assert(sizeof(struct ui_size) == 20, "ui_size: 20 bytes");
 _Static_assert(sizeof(struct ui_node) == 192, "ui_node: 192 bytes");
-_Static_assert(__builtin_offsetof(struct ui_node, sum) == 144, "ui_node.sum offset");
-_Static_assert(__builtin_offsetof(struct ui_node, x) == 168, "ui_node.x offset");
-_Static_assert(__builtin_offsetof(struct ui_tree, count) == 24784, "ui_tree.count offset");
-_Static_assert(__builtin_offsetof(struct ui_tree, measure) == 24864, "ui_tree.measure offset");
-_Static_assert(__builtin_offsetof(struct ui_tree, first_scratch) == 24880, "ui_tree.first_scratch offset");
-_Static_assert(__builtin_offsetof(struct ui_tree, grown) == 25392, "ui_tree.grown offset");
-_Static_assert(__builtin_offsetof(struct ui_tree, grown_scratch) == 25408, "ui_tree.grown_scratch offset");
-_Static_assert(__builtin_offsetof(struct ui_columns, x) == 272, "ui_columns.x offset");
-_Static_assert(__builtin_offsetof(struct ui_columns, at) == 288, "ui_columns.at offset");
-_Static_assert(__builtin_offsetof(struct ui_columns, wide) == 352, "ui_columns.wide offset");
-_Static_assert(__builtin_offsetof(struct ui_columns, need) == 436, "ui_columns.need offset");
-_Static_assert(__builtin_offsetof(struct ui_columns, hidden) == 504, "ui_columns.hidden offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_node, sum) == 144, "ui_node.sum offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_node, x) == 168, "ui_node.x offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_tree, count) == 24784, "ui_tree.count offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_tree, measure) == 24864, "ui_tree.measure offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_tree, first_scratch) == 24880, "ui_tree.first_scratch offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_tree, grown) == 25392, "ui_tree.grown offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_tree, grown_scratch) == 25408, "ui_tree.grown_scratch offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_columns, x) == 272, "ui_columns.x offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_columns, at) == 288, "ui_columns.at offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_columns, wide) == 352, "ui_columns.wide offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_columns, need) == 436, "ui_columns.need offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_columns, hidden) == 504, "ui_columns.hidden offset");
 
 #endif /* UI_WAVE2B_STRUCTS_DEFINED */
 
@@ -18154,62 +18162,62 @@ struct ui_graph {
 #endif /* !UI_GRAPH_ONE */
 
 _Static_assert(sizeof(struct ui_graph_node) == 72, "struct ui_graph_node must be 72 bytes");
-_Static_assert(__builtin_offsetof(struct ui_graph_node, x)     ==  0, "node.x");
-_Static_assert(__builtin_offsetof(struct ui_graph_node, y)     ==  4, "node.y");
-_Static_assert(__builtin_offsetof(struct ui_graph_node, w)     ==  8, "node.w");
-_Static_assert(__builtin_offsetof(struct ui_graph_node, h)     == 12, "node.h");
-_Static_assert(__builtin_offsetof(struct ui_graph_node, flags) == 16, "node.flags");
-_Static_assert(__builtin_offsetof(struct ui_graph_node, label) == 24, "node.label");
-_Static_assert(__builtin_offsetof(struct ui_graph_node, ins)   == 48, "node.ins");
-_Static_assert(__builtin_offsetof(struct ui_graph_node, outs)  == 49, "node.outs");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_node, x)     ==  0, "node.x");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_node, y)     ==  4, "node.y");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_node, w)     ==  8, "node.w");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_node, h)     == 12, "node.h");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_node, flags) == 16, "node.flags");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_node, label) == 24, "node.label");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_node, ins)   == 48, "node.ins");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_node, outs)  == 49, "node.outs");
 
 _Static_assert(sizeof(struct ui_graph_edge) == 14, "struct ui_graph_edge must be 14 bytes");
-_Static_assert(__builtin_offsetof(struct ui_graph_edge, from)  ==  0, "edge.from");
-_Static_assert(__builtin_offsetof(struct ui_graph_edge, to)    ==  2, "edge.to");
-_Static_assert(__builtin_offsetof(struct ui_graph_edge, level) == 10, "edge.level");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_edge, from)  ==  0, "edge.from");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_edge, to)    ==  2, "edge.to");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph_edge, level) == 10, "edge.level");
 
 _Static_assert(sizeof(struct ui_graph) == 352, "struct ui_graph must be 352 bytes");
-_Static_assert(__builtin_offsetof(struct ui_graph, node)          ==   0, "graph.node");
-_Static_assert(__builtin_offsetof(struct ui_graph, edge)          ==   8, "graph.edge");
-_Static_assert(__builtin_offsetof(struct ui_graph, nodes)         ==  16, "graph.nodes");
-_Static_assert(__builtin_offsetof(struct ui_graph, edges)         ==  20, "graph.edges");
-_Static_assert(__builtin_offsetof(struct ui_graph, x)             ==  24, "graph.x");
-_Static_assert(__builtin_offsetof(struct ui_graph, y)             ==  28, "graph.y");
-_Static_assert(__builtin_offsetof(struct ui_graph, w)             ==  32, "graph.w");
-_Static_assert(__builtin_offsetof(struct ui_graph, h)             ==  36, "graph.h");
-_Static_assert(__builtin_offsetof(struct ui_graph, rules)         ==  48, "graph.rules");
-_Static_assert(__builtin_offsetof(struct ui_graph, least)         ==  56, "graph.least");
-_Static_assert(__builtin_offsetof(struct ui_graph, most)          ==  64, "graph.most");
-_Static_assert(__builtin_offsetof(struct ui_graph, knob_most)     ==  76, "graph.knob_most");
-_Static_assert(__builtin_offsetof(struct ui_graph, zoom)          ==  80, "graph.zoom");
-_Static_assert(__builtin_offsetof(struct ui_graph, pan_x)         ==  88, "graph.pan_x");
-_Static_assert(__builtin_offsetof(struct ui_graph, pan_y)         ==  96, "graph.pan_y");
-_Static_assert(__builtin_offsetof(struct ui_graph, homed)         == 104, "graph.homed");
-_Static_assert(__builtin_offsetof(struct ui_graph, chosen)        == 108, "graph.chosen");
-_Static_assert(__builtin_offsetof(struct ui_graph, hover)         == 112, "graph.hover");
-_Static_assert(__builtin_offsetof(struct ui_graph, held)          == 116, "graph.held");
-_Static_assert(__builtin_offsetof(struct ui_graph, dropped)       == 120, "graph.dropped");
-_Static_assert(__builtin_offsetof(struct ui_graph, moving)        == 124, "graph.moving");
-_Static_assert(__builtin_offsetof(struct ui_graph, panning)       == 128, "graph.panning");
-_Static_assert(__builtin_offsetof(struct ui_graph, want_x)        == 156, "graph.want_x");
-_Static_assert(__builtin_offsetof(struct ui_graph, want_y)        == 160, "graph.want_y");
-_Static_assert(__builtin_offsetof(struct ui_graph, at_x)          == 164, "graph.at_x");
-_Static_assert(__builtin_offsetof(struct ui_graph, at_y)          == 168, "graph.at_y");
-_Static_assert(__builtin_offsetof(struct ui_graph, drag_from)     == 192, "graph.drag_from");
-_Static_assert(__builtin_offsetof(struct ui_graph, lifted)        == 200, "graph.lifted");
-_Static_assert(__builtin_offsetof(struct ui_graph, turning)       == 204, "graph.turning");
-_Static_assert(__builtin_offsetof(struct ui_graph, knob_hover)    == 216, "graph.knob_hover");
-_Static_assert(__builtin_offsetof(struct ui_graph, muted_edge)    == 220, "graph.muted_edge");
-_Static_assert(__builtin_offsetof(struct ui_graph, knob_moved)    == 224, "graph.knob_moved");
-_Static_assert(__builtin_offsetof(struct ui_graph, unwired)       == 244, "graph.unwired");
-_Static_assert(__builtin_offsetof(struct ui_graph, turned)        == 248, "graph.turned");
-_Static_assert(__builtin_offsetof(struct ui_graph, turned_level)  == 252, "graph.turned_level");
-_Static_assert(__builtin_offsetof(struct ui_graph, edge_chosen)   == 256, "graph.edge_chosen");
-_Static_assert(__builtin_offsetof(struct ui_graph, key_wire)      == 260, "graph.key_wire");
-_Static_assert(__builtin_offsetof(struct ui_graph, naming)        == 264, "graph.naming");
-_Static_assert(__builtin_offsetof(struct ui_graph, naming_length) == 268, "graph.naming_length");
-_Static_assert(__builtin_offsetof(struct ui_graph, named_press)   == 272, "graph.named_press");
-_Static_assert(__builtin_offsetof(struct ui_graph, naming_text)   == 288, "graph.naming_text");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, node)          ==   0, "graph.node");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, edge)          ==   8, "graph.edge");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, nodes)         ==  16, "graph.nodes");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, edges)         ==  20, "graph.edges");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, x)             ==  24, "graph.x");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, y)             ==  28, "graph.y");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, w)             ==  32, "graph.w");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, h)             ==  36, "graph.h");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, rules)         ==  48, "graph.rules");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, least)         ==  56, "graph.least");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, most)          ==  64, "graph.most");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, knob_most)     ==  76, "graph.knob_most");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, zoom)          ==  80, "graph.zoom");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, pan_x)         ==  88, "graph.pan_x");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, pan_y)         ==  96, "graph.pan_y");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, homed)         == 104, "graph.homed");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, chosen)        == 108, "graph.chosen");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, hover)         == 112, "graph.hover");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, held)          == 116, "graph.held");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, dropped)       == 120, "graph.dropped");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, moving)        == 124, "graph.moving");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, panning)       == 128, "graph.panning");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, want_x)        == 156, "graph.want_x");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, want_y)        == 160, "graph.want_y");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, at_x)          == 164, "graph.at_x");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, at_y)          == 168, "graph.at_y");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, drag_from)     == 192, "graph.drag_from");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, lifted)        == 200, "graph.lifted");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, turning)       == 204, "graph.turning");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, knob_hover)    == 216, "graph.knob_hover");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, muted_edge)    == 220, "graph.muted_edge");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, knob_moved)    == 224, "graph.knob_moved");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, unwired)       == 244, "graph.unwired");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, turned)        == 248, "graph.turned");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, turned_level)  == 252, "graph.turned_level");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, edge_chosen)   == 256, "graph.edge_chosen");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, key_wire)      == 260, "graph.key_wire");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, naming)        == 264, "graph.naming");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, naming_length) == 268, "graph.naming_length");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, named_press)   == 272, "graph.named_press");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, naming_text)   == 288, "graph.naming_text");
 
 void         ui_graph_start(struct ui_graph *g);
 ui_i64       ui_graph_floor(ui_i64 a, ui_i64 b);
@@ -19943,7 +19951,7 @@ struct doc_token {
 #define DOC_KEYS_MOST 256
 
 struct doc_binding {
-        ui_u16 code;
+        ui_u32 code;
         ui_u32 character;
         ui_u8  modifiers;
         ui_u8  command;
@@ -19958,27 +19966,27 @@ struct doc_keymap {
 #endif /* !DOC_WAVE2D_STRUCTS_DEFINED */
 
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, random) == 72, "doc.random offset");
+_Static_assert(UI_ASM_OFFSET(struct doc, random) == 72, "doc.random offset");
 #endif
 _Static_assert(sizeof(struct doc_selection) == 24, "struct doc_selection must be 24 bytes");
-_Static_assert(__builtin_offsetof(struct doc_selection, anchor) == 0, "doc_selection.anchor");
-_Static_assert(__builtin_offsetof(struct doc_selection, active) == 8, "doc_selection.active");
+_Static_assert(UI_ASM_OFFSET(struct doc_selection, anchor) == 0, "doc_selection.anchor");
+_Static_assert(UI_ASM_OFFSET(struct doc_selection, active) == 8, "doc_selection.active");
 _Static_assert(sizeof(struct doc_gstate) == 8, "struct doc_gstate must be 8 bytes");
-_Static_assert(__builtin_offsetof(struct doc_gstate, started) == 4, "doc_gstate.started");
+_Static_assert(UI_ASM_OFFSET(struct doc_gstate, started) == 4, "doc_gstate.started");
 _Static_assert(sizeof(struct doc_edit) == 48, "struct doc_edit must be 48 bytes");
-_Static_assert(__builtin_offsetof(struct doc_edit, at)      == 0,  "doc_edit.at");
-_Static_assert(__builtin_offsetof(struct doc_edit, removed) == 8,  "doc_edit.removed");
-_Static_assert(__builtin_offsetof(struct doc_edit, length)  == 24, "doc_edit.length");
+_Static_assert(UI_ASM_OFFSET(struct doc_edit, at)      == 0,  "doc_edit.at");
+_Static_assert(UI_ASM_OFFSET(struct doc_edit, removed) == 8,  "doc_edit.removed");
+_Static_assert(UI_ASM_OFFSET(struct doc_edit, length)  == 24, "doc_edit.length");
 _Static_assert(sizeof(struct doc_token) == 12, "struct doc_token must be 12 bytes");
-_Static_assert(__builtin_offsetof(struct doc_token, start)  == 0, "doc_token.start");
-_Static_assert(__builtin_offsetof(struct doc_token, length) == 4, "doc_token.length");
-_Static_assert(__builtin_offsetof(struct doc_token, role)   == 8, "doc_token.role");
+_Static_assert(UI_ASM_OFFSET(struct doc_token, start)  == 0, "doc_token.start");
+_Static_assert(UI_ASM_OFFSET(struct doc_token, length) == 4, "doc_token.length");
+_Static_assert(UI_ASM_OFFSET(struct doc_token, role)   == 8, "doc_token.role");
 _Static_assert(sizeof(struct doc_binding) == 12, "struct doc_binding must be 12 bytes");
-_Static_assert(__builtin_offsetof(struct doc_binding, code)      == 0, "doc_binding.code");
-_Static_assert(__builtin_offsetof(struct doc_binding, character) == 4, "doc_binding.character");
-_Static_assert(__builtin_offsetof(struct doc_binding, modifiers) == 8, "doc_binding.modifiers");
-_Static_assert(__builtin_offsetof(struct doc_binding, command)   == 9, "doc_binding.command");
-_Static_assert(__builtin_offsetof(struct doc_keymap, count)      == 3072, "doc_keymap.count");
+_Static_assert(UI_ASM_OFFSET(struct doc_binding, code)      == 0, "doc_binding.code");
+_Static_assert(UI_ASM_OFFSET(struct doc_binding, character) == 4, "doc_binding.character");
+_Static_assert(UI_ASM_OFFSET(struct doc_binding, modifiers) == 8, "doc_binding.modifiers");
+_Static_assert(UI_ASM_OFFSET(struct doc_binding, command)   == 9, "doc_binding.command");
+_Static_assert(UI_ASM_OFFSET(struct doc_keymap, count)      == 3072, "doc_keymap.count");
 
 ui_u64 doc_rand(struct doc *doc);
 ui_u64 doc_sel_start(const struct doc_selection *s);
@@ -20275,7 +20283,7 @@ __asm__(
         "orr w4, w2, #0x60\n"
         "1:\n sub w5, w4, #65\n cmp w5, #26\n orr w6, w4, #0x20\n csel w4, w6, w4, lo\n "
         "ldr w5, [x0, #3072]\n cbz w5, 5f\n and w10, w3, #~1\n"
-        ".p2align 4\n2:\n ldrh w6, [x0]\n ldr w7, [x0, #4]\n ldrb w8, [x0, #8]\n "
+        ".p2align 4\n2:\n ldr w6, [x0]\n ldr w7, [x0, #4]\n ldrb w8, [x0, #8]\n "
         "cbz w6, 3f\n cmp w6, w1\n b.ne 4f\n cmp w8, w3\n b.ne 4f\n ldrb w0, [x0, #9]\n ret\n"
         "3:\n cbz w4, 4f\n cmp w7, w4\n b.ne 4f\n sub w9, w7, #97\n cmp w9, #26\n b.hs 31f\n "
         "cmp w8, w3\n b.ne 4f\n ldrb w0, [x0, #9]\n ret\n"
@@ -20729,7 +20737,7 @@ __asm__(
         "1:\n lea ecx, [eax - 65]\n cmp ecx, 26\n lea edx, [eax + 32]\n cmovb eax, edx\n "
         "mov ecx, dword ptr [r10 + 3072]\n test ecx, ecx\n jz 5f\n "
         "mov r9d, ebx\n and r9d, -2\n"
-        ".p2align 4\n2:\n movzx edx, word ptr [r10]\n mov r8d, dword ptr [r10 + 4]\n "
+        ".p2align 4\n2:\n mov edx, dword ptr [r10]\n mov r8d, dword ptr [r10 + 4]\n "
         "test edx, edx\n jz 3f\n cmp edx, r11d\n jne 4f\n "
         "movzx edx, byte ptr [r10 + 8]\n cmp edx, ebx\n jne 4f\n movzx eax, byte ptr [r10 + 9]\n pop rbx\n ret\n"
         "3:\n test eax, eax\n jz 4f\n cmp r8d, eax\n jne 4f\n "
@@ -21107,7 +21115,7 @@ __asm__(
         "li t1, 28\n beq a1, t1, 1f\n ori t0, a2, 0x60\n"
         "1:\n addi t1, t0, -65\n sltiu t2, t1, 26\n beqz t2, 11f\n ori t0, t0, 0x20\n"
         "11:\n li t1, 3072\n add t1, a0, t1\n lwu t2, 0(t1)\n beqz t2, 5f\n andi a4, a3, -2\n"
-        "2:\n lhu t3, 0(a0)\n lwu t4, 4(a0)\n lbu t5, 8(a0)\n "
+        "2:\n lwu t3, 0(a0)\n lwu t4, 4(a0)\n lbu t5, 8(a0)\n "
         "beqz t3, 3f\n bne t3, a1, 4f\n bne t5, a3, 4f\n lbu a0, 9(a0)\n ret\n"
         "3:\n beqz t0, 4f\n bne t4, t0, 4f\n addi t6, t4, -97\n sltiu t6, t6, 26\n beqz t6, 31f\n "
         "bne t5, a3, 4f\n lbu a0, 9(a0)\n ret\n"
@@ -21388,64 +21396,64 @@ struct ui_ripple {
 #endif
 
 _Static_assert(sizeof(struct ui_body) == 168, "struct ui_body must be 168 bytes");
-_Static_assert(__builtin_offsetof(struct ui_body, view)       ==   0, "ui_body.view");
-_Static_assert(__builtin_offsetof(struct ui_body, content)    ==   8, "ui_body.content");
-_Static_assert(__builtin_offsetof(struct ui_body, raw)        ==  16, "ui_body.raw");
-_Static_assert(__builtin_offsetof(struct ui_body, shown)      ==  32, "ui_body.shown");
-_Static_assert(__builtin_offsetof(struct ui_body, rest)       ==  40, "ui_body.rest");
-_Static_assert(__builtin_offsetof(struct ui_body, state)      ==  56, "ui_body.state");
-_Static_assert(__builtin_offsetof(struct ui_body, target)     ==  72, "ui_body.target");
-_Static_assert(__builtin_offsetof(struct ui_body, bounce)     ==  80, "ui_body.bounce");
-_Static_assert(__builtin_offsetof(struct ui_body, bounce_v)   ==  88, "ui_body.bounce_v");
-_Static_assert(__builtin_offsetof(struct ui_body, burst_at)   ==  96, "ui_body.burst_at");
-_Static_assert(__builtin_offsetof(struct ui_body, burst_last) == 104, "ui_body.burst_last");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, view)       ==   0, "ui_body.view");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, content)    ==   8, "ui_body.content");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, raw)        ==  16, "ui_body.raw");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, shown)      ==  32, "ui_body.shown");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, rest)       ==  40, "ui_body.rest");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, state)      ==  56, "ui_body.state");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, target)     ==  72, "ui_body.target");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, bounce)     ==  80, "ui_body.bounce");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, bounce_v)   ==  88, "ui_body.bounce_v");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, burst_at)   ==  96, "ui_body.burst_at");
+_Static_assert(UI_ASM_OFFSET(struct ui_body, burst_last) == 104, "ui_body.burst_last");
 
 _Static_assert(sizeof(struct ui_press) == 256, "struct ui_press must be 256 bytes");
-_Static_assert(__builtin_offsetof(struct ui_press, target)   ==   8, "ui_press.target");
-_Static_assert(__builtin_offsetof(struct ui_press, down)     ==  12, "ui_press.down");
-_Static_assert(__builtin_offsetof(struct ui_press, dragged)  ==  20, "ui_press.dragged");
-_Static_assert(__builtin_offsetof(struct ui_press, last)     ==  28, "ui_press.last");
-_Static_assert(__builtin_offsetof(struct ui_press, samples)  ==  32, "ui_press.samples");
-_Static_assert(__builtin_offsetof(struct ui_press, batch)    == 232, "ui_press.batch");
-_Static_assert(__builtin_offsetof(struct ui_press, batch_at) == 240, "ui_press.batch_at");
-_Static_assert(__builtin_offsetof(struct ui_press, region)   == 248, "ui_press.region");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, target)   ==   8, "ui_press.target");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, down)     ==  12, "ui_press.down");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, dragged)  ==  20, "ui_press.dragged");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, last)     ==  28, "ui_press.last");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, samples)  ==  32, "ui_press.samples");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, batch)    == 232, "ui_press.batch");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, batch_at) == 240, "ui_press.batch_at");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, region)   == 248, "ui_press.region");
 
 _Static_assert(sizeof(struct ui_tween) == 88, "struct ui_tween must be 88 bytes");
-_Static_assert(__builtin_offsetof(struct ui_tween, start)   == 24, "ui_tween.start");
-_Static_assert(__builtin_offsetof(struct ui_tween, factor)  == 40, "ui_tween.factor");
-_Static_assert(__builtin_offsetof(struct ui_tween, want)    == 48, "ui_tween.want");
-_Static_assert(__builtin_offsetof(struct ui_tween, pending) == 72, "ui_tween.pending");
-_Static_assert(__builtin_offsetof(struct ui_tween, kind)    == 76, "ui_tween.kind");
-_Static_assert(__builtin_offsetof(struct ui_tween, placed)  == 80, "ui_tween.placed");
+_Static_assert(UI_ASM_OFFSET(struct ui_tween, start)   == 24, "ui_tween.start");
+_Static_assert(UI_ASM_OFFSET(struct ui_tween, factor)  == 40, "ui_tween.factor");
+_Static_assert(UI_ASM_OFFSET(struct ui_tween, want)    == 48, "ui_tween.want");
+_Static_assert(UI_ASM_OFFSET(struct ui_tween, pending) == 72, "ui_tween.pending");
+_Static_assert(UI_ASM_OFFSET(struct ui_tween, kind)    == 76, "ui_tween.kind");
+_Static_assert(UI_ASM_OFFSET(struct ui_tween, placed)  == 80, "ui_tween.placed");
 
 _Static_assert(sizeof(struct ui_scroll) == 816, "struct ui_scroll must be 816 bytes");
-_Static_assert(__builtin_offsetof(struct ui_scroll, content)      ==  12, "ui_scroll.content");
-_Static_assert(__builtin_offsetof(struct ui_scroll, view)         ==  16, "ui_scroll.view");
-_Static_assert(__builtin_offsetof(struct ui_scroll, body)         ==  40, "ui_scroll.body");
-_Static_assert(__builtin_offsetof(struct ui_scroll, ink)          == 480, "ui_scroll.ink");
-_Static_assert(__builtin_offsetof(struct ui_scroll, grow)         == 568, "ui_scroll.grow");
-_Static_assert(__builtin_offsetof(struct ui_scroll, stream_when)  == 672, "ui_scroll.stream_when");
-_Static_assert(__builtin_offsetof(struct ui_scroll, stream_moved) == 720, "ui_scroll.stream_moved");
-_Static_assert(__builtin_offsetof(struct ui_scroll, stream_count) == 768, "ui_scroll.stream_count");
-_Static_assert(__builtin_offsetof(struct ui_scroll, stream_skew)  == 776, "ui_scroll.stream_skew");
-_Static_assert(__builtin_offsetof(struct ui_scroll, lone_at)      == 784, "ui_scroll.lone_at");
-_Static_assert(__builtin_offsetof(struct ui_scroll, lone_stamp)   == 792, "ui_scroll.lone_stamp");
-_Static_assert(__builtin_offsetof(struct ui_scroll, lone_q)       == 800, "ui_scroll.lone_q");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, content)      ==  12, "ui_scroll.content");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, view)         ==  16, "ui_scroll.view");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, body)         ==  40, "ui_scroll.body");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, ink)          == 480, "ui_scroll.ink");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, grow)         == 568, "ui_scroll.grow");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, stream_when)  == 672, "ui_scroll.stream_when");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, stream_moved) == 720, "ui_scroll.stream_moved");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, stream_count) == 768, "ui_scroll.stream_count");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, stream_skew)  == 776, "ui_scroll.stream_skew");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, lone_at)      == 784, "ui_scroll.lone_at");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, lone_stamp)   == 792, "ui_scroll.lone_stamp");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, lone_q)       == 800, "ui_scroll.lone_q");
 
 _Static_assert(sizeof(struct ui_spring) == 72, "struct ui_spring must be 72 bytes");
-_Static_assert(__builtin_offsetof(struct ui_spring, value) == 16, "ui_spring.value");
-_Static_assert(__builtin_offsetof(struct ui_spring, start) == 32, "ui_spring.start");
-_Static_assert(__builtin_offsetof(struct ui_spring, live)  == 40, "ui_spring.live");
-_Static_assert(__builtin_offsetof(struct ui_spring, speed) == 48, "ui_spring.speed");
-_Static_assert(__builtin_offsetof(struct ui_spring, pace)  == 64, "ui_spring.pace");
+_Static_assert(UI_ASM_OFFSET(struct ui_spring, value) == 16, "ui_spring.value");
+_Static_assert(UI_ASM_OFFSET(struct ui_spring, start) == 32, "ui_spring.start");
+_Static_assert(UI_ASM_OFFSET(struct ui_spring, live)  == 40, "ui_spring.live");
+_Static_assert(UI_ASM_OFFSET(struct ui_spring, speed) == 48, "ui_spring.speed");
+_Static_assert(UI_ASM_OFFSET(struct ui_spring, pace)  == 64, "ui_spring.pace");
 
 _Static_assert(sizeof(struct ui_ripple) == 96, "struct ui_ripple must be 96 bytes");
-_Static_assert(__builtin_offsetof(struct ui_ripple, reach) == 40, "ui_ripple.reach");
-_Static_assert(__builtin_offsetof(struct ui_ripple, mid)   == 48, "ui_ripple.mid");
-_Static_assert(__builtin_offsetof(struct ui_ripple, pace)  == 56, "ui_ripple.pace");
-_Static_assert(__builtin_offsetof(struct ui_ripple, start) == 64, "ui_ripple.start");
-_Static_assert(__builtin_offsetof(struct ui_ripple, live)  == 88, "ui_ripple.live");
-_Static_assert(__builtin_offsetof(struct ui_ripple, rides) == 92, "ui_ripple.rides");
+_Static_assert(UI_ASM_OFFSET(struct ui_ripple, reach) == 40, "ui_ripple.reach");
+_Static_assert(UI_ASM_OFFSET(struct ui_ripple, mid)   == 48, "ui_ripple.mid");
+_Static_assert(UI_ASM_OFFSET(struct ui_ripple, pace)  == 56, "ui_ripple.pace");
+_Static_assert(UI_ASM_OFFSET(struct ui_ripple, start) == 64, "ui_ripple.start");
+_Static_assert(UI_ASM_OFFSET(struct ui_ripple, live)  == 88, "ui_ripple.live");
+_Static_assert(UI_ASM_OFFSET(struct ui_ripple, rides) == 92, "ui_ripple.rides");
 
 #endif /* !STANDARD_MODERN_C */
 
@@ -23039,83 +23047,83 @@ struct ui_strips {
 
 _Static_assert(sizeof(struct ui_rect) == 16, "ui_rect size");
 _Static_assert(sizeof(struct ui) == 664, "ui size");
-_Static_assert(__builtin_offsetof(struct ui, height) == 20, "ui.height");
-_Static_assert(__builtin_offsetof(struct ui, top) == 24, "ui.top");
-_Static_assert(__builtin_offsetof(struct ui, bottom) == 28, "ui.bottom");
-_Static_assert(__builtin_offsetof(struct ui, scale) == 32, "ui.scale");
-_Static_assert(__builtin_offsetof(struct ui, band_top) == 100, "ui.band_top");
-_Static_assert(__builtin_offsetof(struct ui, band_bottom) == 104, "ui.band_bottom");
+_Static_assert(UI_ASM_OFFSET(struct ui, height) == 20, "ui.height");
+_Static_assert(UI_ASM_OFFSET(struct ui, top) == 24, "ui.top");
+_Static_assert(UI_ASM_OFFSET(struct ui, bottom) == 28, "ui.bottom");
+_Static_assert(UI_ASM_OFFSET(struct ui, scale) == 32, "ui.scale");
+_Static_assert(UI_ASM_OFFSET(struct ui, band_top) == 100, "ui.band_top");
+_Static_assert(UI_ASM_OFFSET(struct ui, band_bottom) == 104, "ui.band_bottom");
 
 _Static_assert(sizeof(struct ui_list_fold_slot) == 80, "ui_list_fold_slot size");
 _Static_assert(sizeof(struct ui_list) == 2872, "ui_list size");
-_Static_assert(__builtin_offsetof(struct ui_list, id) == 0, "ui_list.id");
-_Static_assert(__builtin_offsetof(struct ui_list, count) == 8, "ui_list.count");
-_Static_assert(__builtin_offsetof(struct ui_list, focus) == 48, "ui_list.focus");
-_Static_assert(__builtin_offsetof(struct ui_list, virtual_flag) == 64, "ui_list.virtual");
-_Static_assert(__builtin_offsetof(struct ui_list, total) == 68, "ui_list.total");
-_Static_assert(__builtin_offsetof(struct ui_list, first) == 72, "ui_list.first");
-_Static_assert(__builtin_offsetof(struct ui_list, top) == 80, "ui_list.top");
-_Static_assert(__builtin_offsetof(struct ui_list, tall) == 88, "ui_list.tall");
-_Static_assert(__builtin_offsetof(struct ui_list, x) == 140, "ui_list.x");
-_Static_assert(__builtin_offsetof(struct ui_list, y) == 144, "ui_list.y");
-_Static_assert(__builtin_offsetof(struct ui_list, w) == 148, "ui_list.w");
-_Static_assert(__builtin_offsetof(struct ui_list, h) == 152, "ui_list.h");
-_Static_assert(__builtin_offsetof(struct ui_list, row_x) == 156, "ui_list.row_x");
-_Static_assert(__builtin_offsetof(struct ui_list, row_w) == 160, "ui_list.row_w");
-_Static_assert(__builtin_offsetof(struct ui_list, scroll_scroll) == 188, "ui_list.scroll.scroll");
-_Static_assert(__builtin_offsetof(struct ui_list, press_down) == 1028, "ui_list.press.down");
-_Static_assert(__builtin_offsetof(struct ui_list, grab) == 1320, "ui_list.grab");
-_Static_assert(__builtin_offsetof(struct ui_list, band_y1) == 1340, "ui_list.band_y1");
-_Static_assert(__builtin_offsetof(struct ui_list, band_at) == 1344, "ui_list.band_at");
-_Static_assert(__builtin_offsetof(struct ui_list, tiles) == 1348, "ui_list.tiles");
-_Static_assert(__builtin_offsetof(struct ui_list, centre) == 1356, "ui_list.centre");
-_Static_assert(__builtin_offsetof(struct ui_list, stripe) == 1360, "ui_list.stripe");
-_Static_assert(__builtin_offsetof(struct ui_list, fold_pool) == 1512, "ui_list.fold_pool");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, id) == 0, "ui_list.id");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, count) == 8, "ui_list.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, focus) == 48, "ui_list.focus");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, virtual_flag) == 64, "ui_list.virtual");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, total) == 68, "ui_list.total");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, first) == 72, "ui_list.first");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, top) == 80, "ui_list.top");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, tall) == 88, "ui_list.tall");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, x) == 140, "ui_list.x");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, y) == 144, "ui_list.y");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, w) == 148, "ui_list.w");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, h) == 152, "ui_list.h");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, row_x) == 156, "ui_list.row_x");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, row_w) == 160, "ui_list.row_w");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, scroll_scroll) == 188, "ui_list.scroll.scroll");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, press_down) == 1028, "ui_list.press.down");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, grab) == 1320, "ui_list.grab");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, band_y1) == 1340, "ui_list.band_y1");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, band_at) == 1344, "ui_list.band_at");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, tiles) == 1348, "ui_list.tiles");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, centre) == 1356, "ui_list.centre");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, stripe) == 1360, "ui_list.stripe");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, fold_pool) == 1512, "ui_list.fold_pool");
 
 _Static_assert(sizeof(struct ui_row) == 456, "ui_row size");
-_Static_assert(__builtin_offsetof(struct ui_row, cells) == 8, "ui_row.cells");
-_Static_assert(__builtin_offsetof(struct ui_row, label) == 168, "ui_row.label");
-_Static_assert(__builtin_offsetof(struct ui_row, value) == 184, "ui_row.value");
-_Static_assert(__builtin_offsetof(struct ui_row, note) == 192, "ui_row.note");
+_Static_assert(UI_ASM_OFFSET(struct ui_row, cells) == 8, "ui_row.cells");
+_Static_assert(UI_ASM_OFFSET(struct ui_row, label) == 168, "ui_row.label");
+_Static_assert(UI_ASM_OFFSET(struct ui_row, value) == 184, "ui_row.value");
+_Static_assert(UI_ASM_OFFSET(struct ui_row, note) == 192, "ui_row.note");
 
 _Static_assert(sizeof(struct ui_control) == 2064, "ui_control size");
-_Static_assert(__builtin_offsetof(struct ui_control, count) == 48, "ui_control.count");
-_Static_assert(__builtin_offsetof(struct ui_control, hover) == 56, "ui_control.hover");
-_Static_assert(__builtin_offsetof(struct ui_control, focused) == 68, "ui_control.focused");
-_Static_assert(__builtin_offsetof(struct ui_control, item) == 72, "ui_control.item");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, count) == 48, "ui_control.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, hover) == 56, "ui_control.hover");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, focused) == 68, "ui_control.focused");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, item) == 72, "ui_control.item");
 
 _Static_assert(sizeof(struct ui_wave3b_node) == 192, "ui_node size");
-_Static_assert(__builtin_offsetof(struct ui_wave3b_node, parent) == 108, "ui_node.parent");
-_Static_assert(__builtin_offsetof(struct ui_wave3b_node, next) == 120, "ui_node.next");
-_Static_assert(__builtin_offsetof(struct ui_wave3b_node, y) == 172, "ui_node.y");
-_Static_assert(__builtin_offsetof(struct ui_wave3b_node, h) == 180, "ui_node.h");
+_Static_assert(UI_ASM_OFFSET(struct ui_wave3b_node, parent) == 108, "ui_node.parent");
+_Static_assert(UI_ASM_OFFSET(struct ui_wave3b_node, next) == 120, "ui_node.next");
+_Static_assert(UI_ASM_OFFSET(struct ui_wave3b_node, y) == 172, "ui_node.y");
+_Static_assert(UI_ASM_OFFSET(struct ui_wave3b_node, h) == 180, "ui_node.h");
 _Static_assert(sizeof(struct ui_wave3b_item) == 152, "ui_item size");
-_Static_assert(__builtin_offsetof(struct ui_wave3b_item, scroll) == 8, "ui_item.scroll");
+_Static_assert(UI_ASM_OFFSET(struct ui_wave3b_item, scroll) == 8, "ui_item.scroll");
 
 _Static_assert(sizeof(struct ui_view) == 57744, "ui_view size");
-_Static_assert(__builtin_offsetof(struct ui_view, tree_node) == 8, "ui_view.tree.node");
-_Static_assert(__builtin_offsetof(struct ui_view, tree_first) == 24, "ui_view.tree.first");
-_Static_assert(__builtin_offsetof(struct ui_view, tree_count) == 24792, "ui_view.tree.count");
-_Static_assert(__builtin_offsetof(struct ui_view, item) == 25432, "ui_view.item");
-_Static_assert(__builtin_offsetof(struct ui_view, first) == 25440, "ui_view.first");
-_Static_assert(__builtin_offsetof(struct ui_view, moved_top) == 54120, "ui_view.moved_top");
-_Static_assert(__builtin_offsetof(struct ui_view, moved_bottom) == 54124, "ui_view.moved_bottom");
+_Static_assert(UI_ASM_OFFSET(struct ui_view, tree_node) == 8, "ui_view.tree.node");
+_Static_assert(UI_ASM_OFFSET(struct ui_view, tree_first) == 24, "ui_view.tree.first");
+_Static_assert(UI_ASM_OFFSET(struct ui_view, tree_count) == 24792, "ui_view.tree.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_view, item) == 25432, "ui_view.item");
+_Static_assert(UI_ASM_OFFSET(struct ui_view, first) == 25440, "ui_view.first");
+_Static_assert(UI_ASM_OFFSET(struct ui_view, moved_top) == 54120, "ui_view.moved_top");
+_Static_assert(UI_ASM_OFFSET(struct ui_view, moved_bottom) == 54124, "ui_view.moved_bottom");
 
 _Static_assert(sizeof(struct ui_page) == 12648, "ui_page size");
-_Static_assert(__builtin_offsetof(struct ui_page, top) == 148, "ui_page.top");
-_Static_assert(__builtin_offsetof(struct ui_page, bottom) == 152, "ui_page.bottom");
-_Static_assert(__builtin_offsetof(struct ui_page, column_top) == 156, "ui_page.column_top");
-_Static_assert(__builtin_offsetof(struct ui_page, column_bottom) == 160, "ui_page.column_bottom");
-_Static_assert(__builtin_offsetof(struct ui_page, column) == 2248, "ui_page.column");
+_Static_assert(UI_ASM_OFFSET(struct ui_page, top) == 148, "ui_page.top");
+_Static_assert(UI_ASM_OFFSET(struct ui_page, bottom) == 152, "ui_page.bottom");
+_Static_assert(UI_ASM_OFFSET(struct ui_page, column_top) == 156, "ui_page.column_top");
+_Static_assert(UI_ASM_OFFSET(struct ui_page, column_bottom) == 160, "ui_page.column_bottom");
+_Static_assert(UI_ASM_OFFSET(struct ui_page, column) == 2248, "ui_page.column");
 
 _Static_assert(sizeof(struct ui_strip) == 200, "ui_strip size");
-_Static_assert(__builtin_offsetof(struct ui_strip, id) == 0, "ui_strip.id");
-_Static_assert(__builtin_offsetof(struct ui_strip, dim) == 120, "ui_strip.dim");
+_Static_assert(UI_ASM_OFFSET(struct ui_strip, id) == 0, "ui_strip.id");
+_Static_assert(UI_ASM_OFFSET(struct ui_strip, dim) == 120, "ui_strip.dim");
 _Static_assert(sizeof(struct ui_strips) == 180272, "ui_strips size");
-_Static_assert(__builtin_offsetof(struct ui_strips, count) == 13600, "ui_strips.count");
-_Static_assert(__builtin_offsetof(struct ui_strips, focus) == 13612, "ui_strips.focus");
-_Static_assert(__builtin_offsetof(struct ui_strips, focus_id) == 13624, "ui_strips.focus_id");
-_Static_assert(__builtin_offsetof(struct ui_strips, listing) == 180256, "ui_strips.listing");
+_Static_assert(UI_ASM_OFFSET(struct ui_strips, count) == 13600, "ui_strips.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_strips, focus) == 13612, "ui_strips.focus");
+_Static_assert(UI_ASM_OFFSET(struct ui_strips, focus_id) == 13624, "ui_strips.focus_id");
+_Static_assert(UI_ASM_OFFSET(struct ui_strips, listing) == 180256, "ui_strips.listing");
 
 #endif /* UI_WAVE3B_STRUCTS_DEFINED */
 #endif /* !STANDARD_MODERN_C */
@@ -24728,36 +24736,36 @@ struct window_event {
 };
 
 _Static_assert(sizeof(struct ui_box) == 24, "struct ui_box size");
-_Static_assert(__builtin_offsetof(struct ui_box, y0) == 4, "ui_box.y0");
-_Static_assert(__builtin_offsetof(struct ui_box, x1) == 8, "ui_box.x1");
-_Static_assert(__builtin_offsetof(struct ui_box, y1) == 12, "ui_box.y1");
+_Static_assert(UI_ASM_OFFSET(struct ui_box, y0) == 4, "ui_box.y0");
+_Static_assert(UI_ASM_OFFSET(struct ui_box, x1) == 8, "ui_box.x1");
+_Static_assert(UI_ASM_OFFSET(struct ui_box, y1) == 12, "ui_box.y1");
 _Static_assert(sizeof(struct ui_confirm) == 104, "struct ui_confirm size");
-_Static_assert(__builtin_offsetof(struct ui_confirm, armed) == 4, "ui_confirm.armed");
+_Static_assert(UI_ASM_OFFSET(struct ui_confirm, armed) == 4, "ui_confirm.armed");
 _Static_assert(sizeof(struct ui_menu_item) == 32, "struct ui_menu_item size");
-_Static_assert(__builtin_offsetof(struct ui_menu_item, keys) == 8, "ui_menu_item.keys");
-_Static_assert(__builtin_offsetof(struct ui_menu_item, flags) == 16, "ui_menu_item.flags");
-_Static_assert(__builtin_offsetof(struct ui_menu_item, id) == 20, "ui_menu_item.id");
-_Static_assert(__builtin_offsetof(struct ui_menu_item, node) == 24, "ui_menu_item.node");
-_Static_assert(__builtin_offsetof(struct ui_menu_item, icon) == 28, "ui_menu_item.icon");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_item, keys) == 8, "ui_menu_item.keys");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_item, flags) == 16, "ui_menu_item.flags");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_item, id) == 20, "ui_menu_item.id");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_item, node) == 24, "ui_menu_item.node");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_item, icon) == 28, "ui_menu_item.icon");
 _Static_assert(sizeof(struct ui_menu_spec) == 32, "struct ui_menu_spec size");
-_Static_assert(__builtin_offsetof(struct ui_menu_spec, hide) == 24, "ui_menu_spec.hide");
-_Static_assert(__builtin_offsetof(struct ui_menu_spec, icon) == 28, "ui_menu_spec.icon");
-_Static_assert(__builtin_offsetof(struct ui_popmenu, count) == 1280, "ui_popmenu.count");
-_Static_assert(__builtin_offsetof(struct ui_control, variant) == 1, "ui_control.variant");
-_Static_assert(__builtin_offsetof(struct ui_control, disabled) == 8, "ui_control.disabled");
-_Static_assert(__builtin_offsetof(struct ui_control, x) == 24, "ui_control.x");
-_Static_assert(__builtin_offsetof(struct ui_control, y) == 28, "ui_control.y");
-_Static_assert(__builtin_offsetof(struct ui_control, w) == 32, "ui_control.w");
-_Static_assert(__builtin_offsetof(struct ui_control, h) == 36, "ui_control.h");
-_Static_assert(__builtin_offsetof(struct ui_control, count) == 48, "ui_control.count");
-_Static_assert(__builtin_offsetof(struct ui_control, hover) == 56, "ui_control.hover");
-_Static_assert(__builtin_offsetof(struct ui_control, down) == 60, "ui_control.down");
-_Static_assert(__builtin_offsetof(struct ui, scale) == 32, "ui.scale");
-_Static_assert(__builtin_offsetof(struct ui, band_top) == 100, "ui.band_top");
-_Static_assert(__builtin_offsetof(struct ui, band_bottom) == 104, "ui.band_bottom");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_spec, hide) == 24, "ui_menu_spec.hide");
+_Static_assert(UI_ASM_OFFSET(struct ui_menu_spec, icon) == 28, "ui_menu_spec.icon");
+_Static_assert(UI_ASM_OFFSET(struct ui_popmenu, count) == 1280, "ui_popmenu.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, variant) == 1, "ui_control.variant");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, disabled) == 8, "ui_control.disabled");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, x) == 24, "ui_control.x");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, y) == 28, "ui_control.y");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, w) == 32, "ui_control.w");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, h) == 36, "ui_control.h");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, count) == 48, "ui_control.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, hover) == 56, "ui_control.hover");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, down) == 60, "ui_control.down");
+_Static_assert(UI_ASM_OFFSET(struct ui, scale) == 32, "ui.scale");
+_Static_assert(UI_ASM_OFFSET(struct ui, band_top) == 100, "ui.band_top");
+_Static_assert(UI_ASM_OFFSET(struct ui, band_bottom) == 104, "ui.band_bottom");
 _Static_assert(sizeof(struct window_event) == 24, "struct window_event size");
-_Static_assert(__builtin_offsetof(struct window_event, flags) == 4, "window_event.flags");
-_Static_assert(__builtin_offsetof(struct window_event, b) == 12, "window_event.b");
+_Static_assert(UI_ASM_OFFSET(struct window_event, flags) == 4, "window_event.flags");
+_Static_assert(UI_ASM_OFFSET(struct window_event, b) == 12, "window_event.b");
 
 #endif /* UI_WAVE3C_STRUCTS_DEFINED */
 #endif /* !STANDARD_MODERN_C */
@@ -24777,7 +24785,7 @@ struct ui_tab_hit {
         ui_i32 item;
 };
 _Static_assert(sizeof(struct ui_tab_hit) == 8, "struct ui_tab_hit size");
-_Static_assert(__builtin_offsetof(struct ui_tab_hit, item) == 4, "ui_tab_hit.item");
+_Static_assert(UI_ASM_OFFSET(struct ui_tab_hit, item) == 4, "ui_tab_hit.item");
 ui_i32 ui_radio_row_y(const struct ui_control *c, ui_i32 item);
 ui_i32 ui_radios_hit(struct ui *ui, const struct ui_control *c, ui_i32 x, ui_i32 y);
 ui_i32 ui_swatches_left(const struct ui *ui, const struct ui_control *c);
@@ -26042,138 +26050,138 @@ struct ui_text_walk {
 _Static_assert(sizeof(struct doc_node) == 80, "struct doc_node must be 80 bytes");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_node, start)  == 16, "doc_node.start");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, start)  == 16, "doc_node.start");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_node, buffer) == 36, "doc_node.buffer");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, buffer) == 36, "doc_node.buffer");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_node, sum)    == 40, "doc_node.sum");
+_Static_assert(UI_ASM_OFFSET(struct doc_node, sum)    == 40, "doc_node.sum");
 #endif
 _Static_assert(sizeof(struct doc_token) == 12, "struct doc_token must be 12 bytes");
-_Static_assert(__builtin_offsetof(struct doc_token, start)  == 0, "doc_token.start");
-_Static_assert(__builtin_offsetof(struct doc_token, length) == 4, "doc_token.length");
-_Static_assert(__builtin_offsetof(struct doc_token, role)   == 8, "doc_token.role");
+_Static_assert(UI_ASM_OFFSET(struct doc_token, start)  == 0, "doc_token.start");
+_Static_assert(UI_ASM_OFFSET(struct doc_token, length) == 4, "doc_token.length");
+_Static_assert(UI_ASM_OFFSET(struct doc_token, role)   == 8, "doc_token.role");
 _Static_assert(sizeof(struct doc_selection) == 24, "struct doc_selection must be 24 bytes");
-_Static_assert(__builtin_offsetof(struct doc_selection, anchor) == 0, "doc_selection.anchor");
-_Static_assert(__builtin_offsetof(struct doc_selection, active) == 8, "doc_selection.active");
+_Static_assert(UI_ASM_OFFSET(struct doc_selection, anchor) == 0, "doc_selection.anchor");
+_Static_assert(UI_ASM_OFFSET(struct doc_selection, active) == 8, "doc_selection.active");
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, original) == 0,  "doc.original");
+_Static_assert(UI_ASM_OFFSET(struct doc, original) == 0,  "doc.original");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, added)    == 16, "doc.added");
+_Static_assert(UI_ASM_OFFSET(struct doc, added)    == 16, "doc.added");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, nodes)    == 40, "doc.nodes");
+_Static_assert(UI_ASM_OFFSET(struct doc, nodes)    == 40, "doc.nodes");
 #endif
 #if defined(STANDARD_MODERN_C) || defined(DOC_WAVE3D_FULL_DOC)
 #ifndef STANDARD_MODERN_C
 _Static_assert(sizeof(struct doc_range) == 24, "struct doc_range must be 24 bytes");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_range, start)  == 0,  "doc_range.start");
+_Static_assert(UI_ASM_OFFSET(struct doc_range, start)  == 0,  "doc_range.start");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_range, finish) == 8,  "doc_range.finish");
+_Static_assert(UI_ASM_OFFSET(struct doc_range, finish) == 8,  "doc_range.finish");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_range, kind)   == 16, "doc_range.kind");
+_Static_assert(UI_ASM_OFFSET(struct doc_range, kind)   == 16, "doc_range.kind");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_range, data)   == 20, "doc_range.data");
+_Static_assert(UI_ASM_OFFSET(struct doc_range, data)   == 20, "doc_range.data");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, eol)             == 81,  "doc.eol");
+_Static_assert(UI_ASM_OFFSET(struct doc, eol)             == 81,  "doc.eol");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, separators)      == 112, "doc.separators");
+_Static_assert(UI_ASM_OFFSET(struct doc, separators)      == 112, "doc.separators");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, done)            == 216, "doc.done");
+_Static_assert(UI_ASM_OFFSET(struct doc, done)            == 216, "doc.done");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, open)            == 220, "doc.open");
+_Static_assert(UI_ASM_OFFSET(struct doc, open)            == 220, "doc.open");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, saved)           == 232, "doc.saved");
+_Static_assert(UI_ASM_OFFSET(struct doc, saved)           == 232, "doc.saved");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, selections)      == 248, "doc.selections");
+_Static_assert(UI_ASM_OFFSET(struct doc, selections)      == 248, "doc.selections");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, selection_count) == 264, "doc.selection_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, selection_count) == 264, "doc.selection_count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, ranges)          == 704, "doc.ranges");
+_Static_assert(UI_ASM_OFFSET(struct doc, ranges)          == 704, "doc.ranges");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, range_count)     == 720, "doc.range_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, range_count)     == 720, "doc.range_count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, closers)         == 760, "doc.closers");
+_Static_assert(UI_ASM_OFFSET(struct doc, closers)         == 760, "doc.closers");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, closer_count)    == 824, "doc.closer_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, closer_count)    == 824, "doc.closer_count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, states)          == 832, "doc.states");
+_Static_assert(UI_ASM_OFFSET(struct doc, states)          == 832, "doc.states");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, state_room)      == 840, "doc.state_room");
+_Static_assert(UI_ASM_OFFSET(struct doc, state_room)      == 840, "doc.state_room");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, gap_start)       == 848, "doc.gap_start");
+_Static_assert(UI_ASM_OFFSET(struct doc, gap_start)       == 848, "doc.gap_start");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, gap_end)         == 856, "doc.gap_end");
+_Static_assert(UI_ASM_OFFSET(struct doc, gap_end)         == 856, "doc.gap_end");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_layout, offset)       == 0,     "ui_text_layout.offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_layout, offset)       == 0,     "ui_text_layout.offset");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_layout, x)            == 16392, "ui_text_layout.x");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_layout, x)            == 16392, "ui_text_layout.x");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_layout, shown_at)     == 24588, "ui_text_layout.shown_at");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_layout, shown_at)     == 24588, "ui_text_layout.shown_at");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_layout, shown)        == 32784, "ui_text_layout.shown");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_layout, shown)        == 32784, "ui_text_layout.shown");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_layout, shown_length) == 49168, "ui_text_layout.shown_length");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_layout, shown_length) == 49168, "ui_text_layout.shown_length");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_layout, count)        == 49172, "ui_text_layout.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_layout, count)        == 49172, "ui_text_layout.count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_layout, bidi)         == 49176, "ui_text_layout.bidi");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_layout, bidi)         == 49176, "ui_text_layout.bidi");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_layout, base)         == 49180, "ui_text_layout.base");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_layout, base)         == 49180, "ui_text_layout.base");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_layout, width)        == 49184, "ui_text_layout.width");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_layout, width)        == 49184, "ui_text_layout.width");
 #endif
 #ifndef STANDARD_MODERN_C
 _Static_assert(sizeof(struct ui_text_walk) == 24, "struct ui_text_walk must be 24 bytes");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_walk, from)   == 0,  "ui_text_walk.from");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_walk, from)   == 0,  "ui_text_walk.from");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_walk, to)     == 4,  "ui_text_walk.to");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_walk, to)     == 4,  "ui_text_walk.to");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_walk, room)   == 8,  "ui_text_walk.room");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_walk, room)   == 8,  "ui_text_walk.room");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_walk, indent) == 12, "ui_text_walk.indent");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_walk, indent) == 12, "ui_text_walk.indent");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_walk, begun)  == 16, "ui_text_walk.begun");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_walk, begun)  == 16, "ui_text_walk.begun");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_text_walk, last)   == 20, "ui_text_walk.last");
+_Static_assert(UI_ASM_OFFSET(struct ui_text_walk, last)   == 20, "ui_text_walk.last");
 #endif
 #endif
 
@@ -27776,19 +27784,19 @@ struct ui_stretch {
 _Static_assert(sizeof(struct ui_stop) == 16, "struct ui_stop must be 16 bytes");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_stop, at) == 0, "ui_stop.at");
+_Static_assert(UI_ASM_OFFSET(struct ui_stop, at) == 0, "ui_stop.at");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_stop, value) == 8, "ui_stop.value");
+_Static_assert(UI_ASM_OFFSET(struct ui_stop, value) == 8, "ui_stop.value");
 #endif
 #ifndef STANDARD_MODERN_C
 _Static_assert(sizeof(struct ui_stretch) == 16, "struct ui_stretch must be 16 bytes");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_stretch, at) == 0, "ui_stretch.at");
+_Static_assert(UI_ASM_OFFSET(struct ui_stretch, at) == 0, "ui_stretch.at");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_stretch, most) == 8, "ui_stretch.most");
+_Static_assert(UI_ASM_OFFSET(struct ui_stretch, most) == 8, "ui_stretch.most");
 #endif
 
 /* Declarations (exact Moonwater names & ABIs; zero `end` identifiers) */
@@ -29181,78 +29189,78 @@ _Static_assert(sizeof(struct ui_jpeg_huffman) == 4496, "ui_jpeg_huffman size");
 _Static_assert(sizeof(struct ui_jpeg_bits) == 40, "ui_jpeg_bits size");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg_bits, start)  ==  0, "bits.start");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg_bits, start)  ==  0, "bits.start");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg_bits, at)     ==  8, "bits.at");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg_bits, at)     ==  8, "bits.at");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg_bits, stop)   == 16, "bits.stop");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg_bits, stop)   == 16, "bits.stop");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg_bits, window) == 24, "bits.window");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg_bits, window) == 24, "bits.window");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg_bits, count)  == 32, "bits.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg_bits, count)  == 32, "bits.count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg_bits, past)   == 36, "bits.past");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg_bits, past)   == 36, "bits.past");
 #endif
 
 #ifndef STANDARD_MODERN_C
 _Static_assert(sizeof(struct ui_jpeg_component) == 256, "ui_jpeg_component size");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg_component, dc)        ==  20, "comp.dc");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg_component, dc)        ==  20, "comp.dc");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg_component, ac)        ==  24, "comp.ac");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg_component, ac)        ==  24, "comp.ac");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg_component, predictor) == 164, "comp.predictor");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg_component, predictor) == 164, "comp.predictor");
 #endif
 
 #ifndef STANDARD_MODERN_C
 _Static_assert(sizeof(struct ui_jpeg) == 37496, "ui_jpeg size");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, file)   ==     0, "jpeg.file");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, file)   ==     0, "jpeg.file");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, size)   ==     8, "jpeg.size");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, size)   ==     8, "jpeg.size");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, at)     ==    16, "jpeg.at");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, at)     ==    16, "jpeg.at");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, dc)     ==    24, "jpeg.dc");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, dc)     ==    24, "jpeg.dc");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, ac)     == 18008, "jpeg.ac");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, ac)     == 18008, "jpeg.ac");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, ss)     == 37392, "jpeg.ss");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, ss)     == 37392, "jpeg.ss");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, se)     == 37396, "jpeg.se");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, se)     == 37396, "jpeg.se");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, ah)     == 37400, "jpeg.ah");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, ah)     == 37400, "jpeg.ah");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, al)     == 37404, "jpeg.al");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, al)     == 37404, "jpeg.al");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, eobrun) == 37408, "jpeg.eobrun");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, eobrun) == 37408, "jpeg.eobrun");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, more)   == 37432, "jpeg.more");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, more)   == 37432, "jpeg.more");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, data)   == 37440, "jpeg.data");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, data)   == 37440, "jpeg.data");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_jpeg, bits)   == 37456, "jpeg.bits");
+_Static_assert(UI_ASM_OFFSET(struct ui_jpeg, bits)   == 37456, "jpeg.bits");
 #endif
 
 #ifdef __cplusplus
@@ -31837,85 +31845,85 @@ struct doc_reader {
 _Static_assert(sizeof(struct doc) == 896, "struct doc size");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, added) == 16, "doc.added");
+_Static_assert(UI_ASM_OFFSET(struct doc, added) == 16, "doc.added");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, added_used) == 32, "doc.added_used");
+_Static_assert(UI_ASM_OFFSET(struct doc, added_used) == 32, "doc.added_used");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, nodes) == 40, "doc.nodes");
+_Static_assert(UI_ASM_OFFSET(struct doc, nodes) == 40, "doc.nodes");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, free_list) == 68, "doc.free_list");
+_Static_assert(UI_ASM_OFFSET(struct doc, free_list) == 68, "doc.free_list");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, eol) == 81, "doc.eol");
+_Static_assert(UI_ASM_OFFSET(struct doc, eol) == 81, "doc.eol");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, tab_size) == 84, "doc.tab_size");
+_Static_assert(UI_ASM_OFFSET(struct doc, tab_size) == 84, "doc.tab_size");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, groups) == 120, "doc.groups");
+_Static_assert(UI_ASM_OFFSET(struct doc, groups) == 120, "doc.groups");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, group_count) == 136, "doc.group_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, group_count) == 136, "doc.group_count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, changes) == 144, "doc.changes");
+_Static_assert(UI_ASM_OFFSET(struct doc, changes) == 144, "doc.changes");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, change_count) == 160, "doc.change_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, change_count) == 160, "doc.change_count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, pieces) == 168, "doc.pieces");
+_Static_assert(UI_ASM_OFFSET(struct doc, pieces) == 168, "doc.pieces");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, piece_count) == 184, "doc.piece_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, piece_count) == 184, "doc.piece_count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, snapshots) == 192, "doc.snapshots");
+_Static_assert(UI_ASM_OFFSET(struct doc, snapshots) == 192, "doc.snapshots");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, snapshot_count) == 208, "doc.snapshot_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, snapshot_count) == 208, "doc.snapshot_count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, done) == 216, "doc.done");
+_Static_assert(UI_ASM_OFFSET(struct doc, done) == 216, "doc.done");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, saved) == 232, "doc.saved");
+_Static_assert(UI_ASM_OFFSET(struct doc, saved) == 232, "doc.saved");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, selections) == 248, "doc.selections");
+_Static_assert(UI_ASM_OFFSET(struct doc, selections) == 248, "doc.selections");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, selection_count) == 264, "doc.selection_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, selection_count) == 264, "doc.selection_count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, primary) == 272, "doc.primary");
+_Static_assert(UI_ASM_OFFSET(struct doc, primary) == 272, "doc.primary");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, expanded) == 280, "doc.expanded");
+_Static_assert(UI_ASM_OFFSET(struct doc, expanded) == 280, "doc.expanded");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, expand_now) == 664, "doc.expand_now");
+_Static_assert(UI_ASM_OFFSET(struct doc, expand_now) == 664, "doc.expand_now");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, expand_count) == 688, "doc.expand_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, expand_count) == 688, "doc.expand_count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, expand_version) == 696, "doc.expand_version");
+_Static_assert(UI_ASM_OFFSET(struct doc, expand_version) == 696, "doc.expand_version");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, ranges) == 704, "doc.ranges");
+_Static_assert(UI_ASM_OFFSET(struct doc, ranges) == 704, "doc.ranges");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, range_count) == 720, "doc.range_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, range_count) == 720, "doc.range_count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, version) == 728, "doc.version");
+_Static_assert(UI_ASM_OFFSET(struct doc, version) == 728, "doc.version");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc, closer_count) == 824, "doc.closer_count");
+_Static_assert(UI_ASM_OFFSET(struct doc, closer_count) == 824, "doc.closer_count");
 #endif
 #ifndef STANDARD_MODERN_C
 _Static_assert(sizeof(struct doc_group) == 48, "struct doc_group size");
@@ -31933,16 +31941,16 @@ _Static_assert(sizeof(struct doc_range) == 24, "struct doc_range size");
 _Static_assert(sizeof(struct doc_reader) == 536, "struct doc_reader size");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_reader, doc) == 0, "doc_reader.doc");
+_Static_assert(UI_ASM_OFFSET(struct doc_reader, doc) == 0, "doc_reader.doc");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_reader, from) == 8, "doc_reader.from");
+_Static_assert(UI_ASM_OFFSET(struct doc_reader, from) == 8, "doc_reader.from");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_reader, count) == 16, "doc_reader.count");
+_Static_assert(UI_ASM_OFFSET(struct doc_reader, count) == 16, "doc_reader.count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct doc_reader, bytes) == 20, "doc_reader.bytes");
+_Static_assert(UI_ASM_OFFSET(struct doc_reader, bytes) == 20, "doc_reader.bytes");
 #endif
 
 /* External dependencies from lib/ui.c and lib/lib.c */
@@ -39031,93 +39039,93 @@ struct ui_scene {
 _Static_assert(sizeof(struct ui_scene_slot) == 32, "ui_scene_slot size");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene_slot, a)    == 0,  "ui_scene_slot.a");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene_slot, a)    == 0,  "ui_scene_slot.a");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene_slot, b)    == 8,  "ui_scene_slot.b");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene_slot, b)    == 8,  "ui_scene_slot.b");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene_slot, c)    == 16, "ui_scene_slot.c");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene_slot, c)    == 16, "ui_scene_slot.c");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene_slot, used) == 20, "ui_scene_slot.used");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene_slot, used) == 20, "ui_scene_slot.used");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene_slot, at)   == 24, "ui_scene_slot.at");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene_slot, at)   == 24, "ui_scene_slot.at");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene, ops)   == 0,  "ui_scene.ops");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene, ops)   == 0,  "ui_scene.ops");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene, count) == 8,  "ui_scene.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene, count) == 8,  "ui_scene.count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene, room)  == 12, "ui_scene.room");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene, room)  == 12, "ui_scene.room");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene, lost)  == 48, "ui_scene.lost");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene, lost)  == 48, "ui_scene.lost");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene, dx0)   == 52, "ui_scene.dx0");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene, dx0)   == 52, "ui_scene.dx0");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene, dy0)   == 56, "ui_scene.dy0");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene, dy0)   == 56, "ui_scene.dy0");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene, dx1)   == 60, "ui_scene.dx1");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene, dx1)   == 60, "ui_scene.dx1");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene, dy1)   == 64, "ui_scene.dy1");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene, dy1)   == 64, "ui_scene.dy1");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene, ox)    == 68, "ui_scene.ox");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene, ox)    == 68, "ui_scene.ox");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scene, oy)    == 72, "ui_scene.oy");
+_Static_assert(UI_ASM_OFFSET(struct ui_scene, oy)    == 72, "ui_scene.oy");
 #endif
 
 #ifdef LIB_UI_H
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui, height) == 20, "ui.height");
+_Static_assert(UI_ASM_OFFSET(struct ui, height) == 20, "ui.height");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui, scale)  == 32, "ui.scale");
+_Static_assert(UI_ASM_OFFSET(struct ui, scale)  == 32, "ui.scale");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_press, x)       == 0,  "ui_press.x");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, x)       == 0,  "ui_press.x");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_press, y)       == 4,  "ui_press.y");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, y)       == 4,  "ui_press.y");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_press, down)    == 12, "ui_press.down");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, down)    == 12, "ui_press.down");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_press, dragged) == 20, "ui_press.dragged");
+_Static_assert(UI_ASM_OFFSET(struct ui_press, dragged) == 20, "ui_press.dragged");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_box, rx) == 16, "ui_box.rx");
+_Static_assert(UI_ASM_OFFSET(struct ui_box, rx) == 16, "ui_box.rx");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_box, ry) == 20, "ui_box.ry");
+_Static_assert(UI_ASM_OFFSET(struct ui_box, ry) == 20, "ui_box.ry");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scroll, x)      == 0,   "ui_scroll.x");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, x)      == 0,   "ui_scroll.x");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scroll, y)      == 4,   "ui_scroll.y");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, y)      == 4,   "ui_scroll.y");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scroll, height) == 8,   "ui_scroll.height");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, height) == 8,   "ui_scroll.height");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scroll, view)   == 16,  "ui_scroll.view");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, view)   == 16,  "ui_scroll.view");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scroll, inset)  == 656, "ui_scroll.inset");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, inset)  == 656, "ui_scroll.inset");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_scroll, across) == 808, "ui_scroll.across");
+_Static_assert(UI_ASM_OFFSET(struct ui_scroll, across) == 808, "ui_scroll.across");
 #endif
 #ifndef STANDARD_MODERN_C
 _Static_assert(sizeof(struct ui_graph_node) == 72, "ui_graph_node size");
@@ -39126,118 +39134,118 @@ _Static_assert(sizeof(struct ui_graph_node) == 72, "ui_graph_node size");
 _Static_assert(sizeof(struct ui_graph_edge) == 14, "ui_graph_edge size");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, node)   == 0,   "ui_graph.node");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, node)   == 0,   "ui_graph.node");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, edge)   == 8,   "ui_graph.edge");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, edge)   == 8,   "ui_graph.edge");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, nodes)  == 16,  "ui_graph.nodes");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, nodes)  == 16,  "ui_graph.nodes");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, edges)  == 20,  "ui_graph.edges");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, edges)  == 20,  "ui_graph.edges");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, w)      == 32,  "ui_graph.w");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, w)      == 32,  "ui_graph.w");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, h)      == 36,  "ui_graph.h");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, h)      == 36,  "ui_graph.h");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, top)    == 40,  "ui_graph.top");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, top)    == 40,  "ui_graph.top");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, grid)   == 44,  "ui_graph.grid");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, grid)   == 44,  "ui_graph.grid");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, rules)  == 48,  "ui_graph.rules");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, rules)  == 48,  "ui_graph.rules");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, zoom)   == 80,  "ui_graph.zoom");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, zoom)   == 80,  "ui_graph.zoom");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, pan_x)  == 88,  "ui_graph.pan_x");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, pan_x)  == 88,  "ui_graph.pan_x");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, pan_y)  == 96,  "ui_graph.pan_y");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, pan_y)  == 96,  "ui_graph.pan_y");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, homed)  == 104, "ui_graph.homed");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, homed)  == 104, "ui_graph.homed");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_graph, lifted) == 200, "ui_graph.lifted");
+_Static_assert(UI_ASM_OFFSET(struct ui_graph, lifted) == 200, "ui_graph.lifted");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, count)         == 8,    "ui_list.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, count)         == 8,    "ui_list.count");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, y)             == 144,  "ui_list.y");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, y)             == 144,  "ui_list.y");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, h)             == 152,  "ui_list.h");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, h)             == 152,  "ui_list.h");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, scroll_scroll) == 188,  "ui_list.scroll_scroll");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, scroll_scroll) == 188,  "ui_list.scroll_scroll");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, grab)          == 1320, "ui_list.grab");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, grab)          == 1320, "ui_list.grab");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, band)          == 1321, "ui_list.band");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, band)          == 1321, "ui_list.band");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, chord)         == 1322, "ui_list.chord");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, chord)         == 1322, "ui_list.chord");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, band_x0)       == 1332, "ui_list.band_x0");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, band_x0)       == 1332, "ui_list.band_x0");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, band_x1)       == 1336, "ui_list.band_x1");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, band_x1)       == 1336, "ui_list.band_x1");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, band_y1)       == 1340, "ui_list.band_y1");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, band_y1)       == 1340, "ui_list.band_y1");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, band_at)       == 1344, "ui_list.band_at");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, band_at)       == 1344, "ui_list.band_at");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, fold_at)       == 1496, "ui_list.fold_at");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, fold_at)       == 1496, "ui_list.fold_at");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, fold_open)     == 1504, "ui_list.fold_open");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, fold_open)     == 1504, "ui_list.fold_open");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_list, choosable)     == 2800, "ui_list.choosable");
+_Static_assert(UI_ASM_OFFSET(struct ui_list, choosable)     == 2800, "ui_list.choosable");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_node, x) == 168, "ui_node.x");
+_Static_assert(UI_ASM_OFFSET(struct ui_node, x) == 168, "ui_node.x");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_node, y) == 172, "ui_node.y");
+_Static_assert(UI_ASM_OFFSET(struct ui_node, y) == 172, "ui_node.y");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_node, w) == 176, "ui_node.w");
+_Static_assert(UI_ASM_OFFSET(struct ui_node, w) == 176, "ui_node.w");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_node, h) == 180, "ui_node.h");
+_Static_assert(UI_ASM_OFFSET(struct ui_node, h) == 180, "ui_node.h");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_control, kind)  == 0,  "ui_control.kind");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, kind)  == 0,  "ui_control.kind");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_control, x)     == 24, "ui_control.x");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, x)     == 24, "ui_control.x");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_control, y)     == 28, "ui_control.y");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, y)     == 28, "ui_control.y");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_control, w)     == 32, "ui_control.w");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, w)     == 32, "ui_control.w");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_control, h)     == 36, "ui_control.h");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, h)     == 36, "ui_control.h");
 #endif
 #ifndef STANDARD_MODERN_C
-_Static_assert(__builtin_offsetof(struct ui_control, count) == 48, "ui_control.count");
+_Static_assert(UI_ASM_OFFSET(struct ui_control, count) == 48, "ui_control.count");
 #endif
 #endif /* LIB_UI_H */
 
@@ -41204,19 +41212,19 @@ struct ui_dock_hit_out {
 };
 
 _Static_assert(sizeof(struct ui_dock_node) == 16, "struct ui_dock_node must be 16 bytes");
-_Static_assert(__builtin_offsetof(struct ui_dock_node, kind)   ==  0, "ui_dock_node.kind offset");
-_Static_assert(__builtin_offsetof(struct ui_dock_node, dir)    ==  1, "ui_dock_node.dir offset");
-_Static_assert(__builtin_offsetof(struct ui_dock_node, ntabs)  ==  2, "ui_dock_node.ntabs offset");
-_Static_assert(__builtin_offsetof(struct ui_dock_node, active) ==  3, "ui_dock_node.active offset");
-_Static_assert(__builtin_offsetof(struct ui_dock_node, tabs)   ==  4, "ui_dock_node.tabs offset");
-_Static_assert(__builtin_offsetof(struct ui_dock_node, child)  == 12, "ui_dock_node.child offset");
-_Static_assert(__builtin_offsetof(struct ui_dock_node, ratio)  == 14, "ui_dock_node.ratio offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_node, kind)   ==  0, "ui_dock_node.kind offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_node, dir)    ==  1, "ui_dock_node.dir offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_node, ntabs)  ==  2, "ui_dock_node.ntabs offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_node, active) ==  3, "ui_dock_node.active offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_node, tabs)   ==  4, "ui_dock_node.tabs offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_node, child)  == 12, "ui_dock_node.child offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_node, ratio)  == 14, "ui_dock_node.ratio offset");
 
 _Static_assert(sizeof(struct ui_dock_hit_out) == 16, "struct ui_dock_hit_out must be 16 bytes");
-_Static_assert(__builtin_offsetof(struct ui_dock_hit_out, node)   ==  0, "ui_dock_hit_out.node offset");
-_Static_assert(__builtin_offsetof(struct ui_dock_hit_out, index)  ==  4, "ui_dock_hit_out.index offset");
-_Static_assert(__builtin_offsetof(struct ui_dock_hit_out, panel)  ==  8, "ui_dock_hit_out.panel offset");
-_Static_assert(__builtin_offsetof(struct ui_dock_hit_out, centre) == 12, "ui_dock_hit_out.centre offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_hit_out, node)   ==  0, "ui_dock_hit_out.node offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_hit_out, index)  ==  4, "ui_dock_hit_out.index offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_hit_out, panel)  ==  8, "ui_dock_hit_out.panel offset");
+_Static_assert(UI_ASM_OFFSET(struct ui_dock_hit_out, centre) == 12, "ui_dock_hit_out.centre offset");
 
 ui_u32 ui_list_drop_zone(ui_i32 py, ui_i32 row_y0, ui_i32 row_h, ui_u32 row_count,
                          ui_i32 list_y0, ui_i32 list_y1, ui_i32 *out_row, ui_i32 *out_line_y);
@@ -42148,11 +42156,13 @@ END(ui_squish_release)
 /* ---- 15. ui_buttons_set(x0=b, w1=n, x2=label, x3=says) ---- */
 FUNC(ui_buttons_set)
 BTI_C
+"cmp w1, #4\n   b.hs 1f\n"
 "sxtw x4, w1\n   lsl x5, x4, #11\n   add x5, x5, x4, lsl #4\n   add x5, x0, x5\n"
 "mov w6, #1\n   strb w6, [x5]\n   str x2, [x5, #40]\n"
 "add x7, x0, x4, lsl #3\n   str x3, [x7, #8272]\n"
 "ldr w8, [x0, #8304]\n   add w9, w1, #1\n   cmp w8, w1\n"
-"csel w8, w8, w9, gt\n   str w8, [x0, #8304]\n   ret\n"
+"csel w8, w8, w9, gt\n   str w8, [x0, #8304]\n"
+"1: ret\n"
 END(ui_buttons_set)
 
 /* ---- 16. ui_buttons_drop(x0=b) -> w0 ---- */
@@ -42399,11 +42409,13 @@ END(ui_squish_release)
 
 /* ---- 15. ui_buttons_set(rdi=b, esi=n, rdx=label, rcx=says) ---- */
 FUNC(ui_buttons_set)
+"cmp esi, 4\n   jae 1f\n"
 "movsxd r8, esi\n   imul r9, r8, 2064\n"
 "mov byte ptr [rdi + r9], 1\n   mov qword ptr [rdi + r9 + 40], rdx\n"
 "mov qword ptr [rdi + r8*8 + 8272], rcx\n"
 "mov eax, dword ptr [rdi + 8304]\n   lea edx, [esi + 1]\n   cmp eax, esi\n   cmovle eax, edx\n"
-"mov dword ptr [rdi + 8304], eax\n   ret\n"
+"mov dword ptr [rdi + 8304], eax\n"
+"1: ret\n"
 END(ui_buttons_set)
 
 /* ---- 16. ui_buttons_drop(rdi=b) -> eax ---- */
@@ -42623,11 +42635,13 @@ END(ui_squish_release)
 
 /* ---- 15. ui_buttons_set(a0=b, a1=n, a2=label, a3=says) ---- */
 FUNC(ui_buttons_set)
-"sext.w a1, a1\n   slli t0, a1, 11\n   slli t1, a1, 4\n   add t0, t0, t1\n   add t0, a0, t0\n"
+"sext.w a1, a1\n   li t0, 4\n   bgeu a1, t0, 2f\n"
+"slli t0, a1, 11\n   slli t1, a1, 4\n   add t0, t0, t1\n   add t0, a0, t0\n"
 "li t2, 1\n   sb t2, 0(t0)\n   sd a2, 40(t0)\n"
 "li t3, 8272\n   add t3, a0, t3\n   slli t4, a1, 3\n   add t4, t3, t4\n   sd a3, 0(t4)\n"
 "lw t5, 32(t3)\n   addiw t6, a1, 1\n   bgt t5, a1, 1f\n   mv t5, t6\n"
-"1: sw t5, 32(t3)\n   ret\n"
+"1: sw t5, 32(t3)\n"
+"2: ret\n"
 END(ui_buttons_set)
 
 /* ---- 16. ui_buttons_drop(a0=b) -> a0 ---- */
