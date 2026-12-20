@@ -73,7 +73,7 @@ static fn tar_field_put(p8 address_to field, positive width, p64 value)
         positive bits = width > 1 ? 3 * (width - 1) : 0;
 
         if (bits && bits < 64 && value <= (((p64)1 << bits) - 1))
-                tar_field_put_octal(field, width, value);
+                sh_tar_field_put_octal(field, width, value);
         else
                 tar_field_put_base256(field, width, value);
 }
@@ -95,13 +95,13 @@ static fn fields(void)
                 memory_fill(field, 0xa5, sizeof(field));
                 tar_field_put(field, widths[width], values[at]);
                 check("ustar numeric fields round-trip every width",
-                      tar_field_value(field, widths[width], address_of got) &&
+                      sh_tar_field_value(field, widths[width], address_of got) &&
                           got == values[at]);
         }
 
         memory_fill(field, ' ', sizeof(field));
         check("a blank field is zero",
-              tar_field_value(field, 8, address_of got) && got == 0);
+              sh_tar_field_value(field, 8, address_of got) && got == 0);
 
         for (size = 0; size <= TAR_BLOCK * 3 + 1; size++)
         {
@@ -3298,7 +3298,7 @@ static fn blocks(void)
         }
         check("block fixture index adds up", plain == sizeof(src));
 
-        address_any d = xz_block_decoder();
+        address_any d = xz_dec_new();
         p8 all = d != null;
 
         for (positive k = count; all && k--;)
@@ -3485,7 +3485,7 @@ static fn sha256_checks(void)
         check("a SHA-256 mismatch fails the stream",
               xz_inflate_mem(flipped, sizeof(flipped), into, sizeof(into)) < 0);
 
-        address_any d = xz_block_decoder();
+        address_any d = xz_dec_new();
         p8 got[32];
         static p8 out[16384];
 
@@ -3562,7 +3562,7 @@ static fn salvaged(void)
         positive index = (positive)n - 12 - backward;
         positive block_len = index - 12;
         positive header = ((positive)packed[12] + 1) * 4;
-        address_any d = xz_block_decoder();
+        address_any d = xz_dec_new();
 
         check("salvage decoder", d != null);
         if (!d)

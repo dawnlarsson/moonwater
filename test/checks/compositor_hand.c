@@ -377,7 +377,7 @@ static void pointer_row_reference(const struct compositor_pointer *p, int row, i
         pre.lined = pre.line * 256 / p->scale;
         pre.bound = (p->hw + p->hh) * pre.a / 256 + pre.half;
         pre.tip = p->hw > p->hh ? p->hw : p->hh;
-        pre.leg = p->lens && pre.tip > p->hh ? (long long)compositor_isqrt((unsigned long long)(pre.tip * pre.tip - (long long)p->hh * p->hh)) : 0;
+        pre.leg = p->lens && pre.tip > p->hh ? (long long)ui_touch_isqrt((unsigned long long)(pre.tip * pre.tip - (long long)p->hh * p->hh)) : 0;
     }
     for (int column = 0; column < span; column++)
     {
@@ -1175,12 +1175,12 @@ static void check_dropdown_labels(void)
 static unsigned int dropdown_label_ratio(const unsigned int address_to picture, unsigned int under, int top, int row)
 {
     int left = UI_MENU_PAD + UI_MENU_INSET;
-    unsigned int background = ui_over(picture[(top + row / 2) * 600 + left - 2], under), best = 0;
+    unsigned int background = ui_text_over(picture[(top + row / 2) * 600 + left - 2], under), best = 0;
 
     for (int yy = top + row / 4; yy < top + 3 * row / 4; yy++)
         for (int xx = left; xx < left + 40; xx++)
         {
-            unsigned int r = ui_contrast(ui_over(picture[yy * 600 + xx], under), background);
+            unsigned int r = ui_contrast(ui_text_over(picture[yy * 600 + xx], under), background);
 
             best = r > best ? r : best;
         }
@@ -4544,7 +4544,7 @@ static void predict_table_case(const struct predict_hand address_to h, long long
         lead_sum[1] += (compositor.pointer_x - compositor.real_x < 0 ? compositor.real_x - compositor.pointer_x : compositor.pointer_x - compositor.real_x) * 1000;
     }
     for (int i = 0; i < 3; i++)
-        out[i] = (long long)compositor_isqrt((unsigned long long)(err[i] / FRAMES));
+        out[i] = (long long)ui_touch_isqrt((unsigned long long)(err[i] / FRAMES));
     out[3] = lead_sum[0] / FRAMES, out[4] = lead_sum[1] / FRAMES;
 }
 
@@ -4966,7 +4966,7 @@ static long mixer_fake_send(void *context, const unsigned char *bytes, long coun
         const unsigned char *payload = bytes + 20;
         struct mixer_sent *sent = &mixer_log[mixer_logged < 16 ? mixer_logged : 15];
         long at = 10;
-        unsigned long command = wire_be32(payload + 1), tag = wire_be32(payload + 6);
+        unsigned long command = (unsigned long)aw_be32(payload + 1), tag = (unsigned long)aw_be32(payload + 6);
 
         (void)context, (void)count, (void)timeout_ms;
         if (mixer_fail_send)
@@ -4974,14 +4974,14 @@ static long mixer_fake_send(void *context, const unsigned char *bytes, long coun
         memory_zero(sent, sizeof(*sent));
         sent->command = command;
         if (payload[at] == 'L')
-                sent->index = wire_be32(payload + at + 1), at += 5;
+                sent->index = (unsigned long)aw_be32(payload + at + 1), at += 5;
         if (payload[at] == 't')
         {
                 string_copy_bounded((string_address)sent->text, (string_address)(payload + at + 1), sizeof(sent->text));
                 at += 2 + (long)string_length((string_address)(payload + at + 1));
         }
         if (payload[at] == 'v')
-                sent->channels = payload[at + 1], sent->volume = wire_be32(payload + at + 2);
+                sent->channels = payload[at + 1], sent->volume = (unsigned long)aw_be32(payload + at + 2);
         else if (payload[at] == '1' || payload[at] == '0')
                 sent->mute = payload[at] == '1';
         mixer_logged++;

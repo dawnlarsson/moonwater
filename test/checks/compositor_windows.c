@@ -1598,8 +1598,8 @@ static void check_compositor_rate_fastest(void)
           compositor.period == period && period > 6900000ull && period < 6990000ull && table_at->period == (unsigned int)period);
     presented = 5000000000ull;
     check("rate: the next present is due a 144 Hz frame after the last, not 16.7 ms",
-          compositor_present_due(presented, compositor.period, 0, 0, presented + 1000) == presented + period &&
-              compositor_present_due(presented, compositor.period, 0, 0, presented + period + 1) == presented + period + 1);
+          prows_present_due(presented, compositor.period, 0, 0, presented + 1000) == presented + period &&
+              prows_present_due(presented, compositor.period, 0, 0, presented + period + 1) == presented + period + 1);
     // The Wayland shim's wl_output mode and wp_presentation's refresh are compositor.period's (wayland_host.c), in mHz: 144 Hz.
     check("rate: the refresh the Wayland shim says, and its frame callbacks' period, is 144 Hz",
           compositor.period && 1000000000000ull / compositor.period >= 143990 && 1000000000000ull / compositor.period <= 144010);
@@ -1761,7 +1761,7 @@ static void check_compositor_cadence(void)
         compositor.flip_row = 4;
         other = compositor_present_at(0, lead, flip + 1000);
         check("cadence: a game's next frame is due the lead before the third vblank after its last at k 3, the next vblank's at k 1",
-              plain == compositor_present_due(flip - lead, p120, flip, lead, flip + 1000) && cadenced == flip + 3 * p120 - lead);
+              plain == prows_present_due(flip - lead, p120, flip, lead, flip + 1000) && cadenced == flip + 3 * p120 - lead);
         check("cadence: a torn frame and another row's flip are not held", torn == flip + 1000 && other == plain);
     }
     // The keep that ends it (the game gone a second) drops k to 1 in the same call, before the take it owes lands: a frame is never held k

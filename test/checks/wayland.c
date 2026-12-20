@@ -35,6 +35,8 @@
 #ifndef CONFIG_MOONWATER_WAYLAND
 #define CONFIG_MOONWATER_WAYLAND 1
 #endif
+#include "../../src/canvas/canvas_hot2.asm.c"
+#include "../../src/canvas/canvas_hot.asm.c"
 #include "../../src/canvas/wayland.c"
 
 static unsigned wl_checks, wl_failures;

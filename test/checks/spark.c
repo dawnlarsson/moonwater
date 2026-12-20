@@ -790,6 +790,7 @@ typedef unsigned int __poll_t;
 #define smp_wmb() __sync_synchronize()
 #define smp_rmb() __sync_synchronize()
 #define IS_REACHABLE(x) 0
+#define IS_ENABLED(x) 0
 #define IOCTL_IS(name, dir, nr, sz) _Static_assert((sz) > 0, #name)
 
 static inline void memory_copy(void *dst, const void *src, positive n)
@@ -1095,6 +1096,18 @@ static inline int user_mode_thread(int (*entry)(void *), void *arg, unsigned lon
 static inline int kernel_wait(int pid, int *stat) { (void)pid; (void)stat; return 0; }
 static inline bool canvas_is_on(void) { return false; }
 static inline void moonwater_usb_lock_now(void) {}
+static struct { int hold_event; } bind_table[SPARK_BIND_EVENTS];
+struct kernel_param;
+struct kernel_param_ops
+{
+        int (*set)(const char *value, const struct kernel_param *kp);
+        int (*get)(char *buffer, const struct kernel_param *kp);
+};
+#define module_param_cb(name, ops, arg, perm) static const void *const _mp_##name __attribute__((unused)) = (ops)
+#define sysfs_streq(a, b) (strcmp((a), (b)) == 0)
+#define sysfs_emit(buf, ...) snprintf((buf), 4096, __VA_ARGS__)
+static struct delayed_work rules_battery_work;
+#define rules_battery_expire ((void (*)(struct work_struct *))0)
 
 #include "../../src/rover/compile.c"
 #include "../../src/moonwater/rules.c"

@@ -2719,8 +2719,8 @@ static fn te_uikit1_walk(void)
                                        .band_top = 0, .band_bottom = 0, .paper = 0,
                                        .ground = 0, .flip = 0, .stroke = 0, .ramp = ramp};
                 ui.pixels[0] = 0;
-                ui_run_walk(&walk);
-                te_check(ui.pixels[0] != 0, "uikit1-002: x64 ui_run_walk skips negative y when ui_top < 0", ui.pixels[0]);
+                ui_text_run_walk((const struct ui_text_blit_walk address_to)&walk);
+                te_check(ui.pixels[0] != 0, "uikit1-002: x64 ui_text_run_walk skips negative y when ui_top < 0", ui.pixels[0]);
         }
 #endif
         compositor_call(syscall(munmap), (positive)pages, 8192, 0, 0, 0, 0);

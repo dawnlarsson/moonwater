@@ -1067,7 +1067,7 @@ static void dl_replay_ops(const struct ui_scene address_to scene, unsigned int a
 
                 for (int y = (int)op[2]; y < (int)op[4]; y++)
                         for (int x = (int)op[1]; x < (int)op[3]; x++)
-                                into[(unsigned long)y * DL_W + (unsigned long)x] = (op[0] & 255) == 0 ? op[5] : ui_over(op[5], into[(unsigned long)y * DL_W + (unsigned long)x]);
+                                into[(unsigned long)y * DL_W + (unsigned long)x] = (op[0] & 255) == 0 ? op[5] : ui_text_over(op[5], into[(unsigned long)y * DL_W + (unsigned long)x]);
         }
 }
 
@@ -1145,7 +1145,7 @@ static void dl_replay_translate(const struct ui_scene address_to scene, unsigned
                 {
                         for (int y = (int)op[2]; y < (int)op[4]; y++)
                                 for (int x = (int)op[1]; x < (int)op[3]; x++)
-                                        into[(unsigned long)y * DL_W + (unsigned long)x] = (op[0] & 255) == 0 ? op[5] : ui_over(op[5], into[(unsigned long)y * DL_W + (unsigned long)x]);
+                                        into[(unsigned long)y * DL_W + (unsigned long)x] = (op[0] & 255) == 0 ? op[5] : ui_text_over(op[5], into[(unsigned long)y * DL_W + (unsigned long)x]);
                         continue;
                 }
                 {

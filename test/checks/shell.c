@@ -2112,7 +2112,7 @@ b32 main(void)
                 for (positive tries = 0; tries < 4000 && floodlight_descendants_present(); tries++)
                 {
                         exec_unknown_children_reap();
-                        system_call_2(syscall(nanosleep), address_of pause, 0);
+                        system_call_2(syscall(nanosleep), (positive)address_of pause, 0);
                 }
                 check("the reap takes every orphan past the old 4 KiB list",
                       !floodlight_descendants_present());

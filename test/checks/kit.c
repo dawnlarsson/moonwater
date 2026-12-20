@@ -4599,7 +4599,7 @@ static void ui_run_walk_reference(const struct ui_walk address_to w)
                         {
                                 if (!(ramp->made[cover >> 6] >> bit & 1))
                                 {
-                                        ramp->over[cover] = ui_over(ui_tone(ramp->colour, cover * ramp->alpha / 255), ramp->ground);
+                                        ramp->over[cover] = ui_text_over(ui_tone(ramp->colour, cover * ramp->alpha / 255), ramp->ground);
                                         ramp->made[cover >> 6] |= 1ull << bit;
                                 }
                                 *picture = ramp->over[cover];
@@ -4610,7 +4610,7 @@ static void ui_run_walk_reference(const struct ui_walk address_to w)
                                 ramp->tone[cover] = ui_tone(ramp->colour, cover * ramp->alpha / 255);
                                 ramp->known[cover >> 6] |= 1ull << bit;
                         }
-                        *picture = ui_over(ramp->tone[cover], *picture);
+                        *picture = ui_text_over(ramp->tone[cover], *picture);
                 }
         }
 }
@@ -4664,7 +4664,7 @@ static fn check_kit_walk(void)
                 stroked += w.stroke != 0;
                 grounded += ground != 0;
                 w.ramp = &walk_ramp_a;
-                ui_run_walk(&w);
+                ui_text_run_walk((const struct ui_text_blit_walk address_to)&w);
                 w.pixels = walk_want, w.ramp = &walk_ramp_b;
                 ui_run_walk_reference(&w);
                 trials++;
@@ -6047,7 +6047,7 @@ static fn check_kit_colour(void)
 
                                 for (int y = (int)op[2]; (kind == 1 || kind == 10) && y < (int)op[4]; y++)
                                         for (int x = (int)op[1]; x < (int)op[3]; x++)
-                                                replay[y * 320 + x] = kind == 1 ? ui_over(op[5], replay[y * 320 + x])
+                                                replay[y * 320 + x] = kind == 1 ? ui_text_over(op[5], replay[y * 320 + x])
                                                                                 : ((const unsigned int address_to)(pool + op[5]))[pool[op[7] + (positive)(x - (int)op[1])]];
                                 if (kind == 10)
                                         runs++, reach = op[5] + 1024 > reach ? op[5] + 1024 : reach;
@@ -12904,7 +12904,7 @@ static fn check_stream_fling(void)
 // odd (none, the same instant, a clock backward, a huge notch), leaves the gain between the base and the top.
 static fn check_stream_gain(void)
 {
-        long long prev = compositor_stream_gain(0), worst = 0, top = COMPOSITOR_GAIN_BASE * 4;
+        long long prev = (long long)inscan_stream_gain(0), worst = 0, top = COMPOSITOR_GAIN_BASE * 4;
         int mono = 1, held = 1, bounded = 1;
         double rate_px[4];
         static const unsigned long long rates[4] = {1000, 3000, 6000, 10000};
@@ -12912,14 +12912,14 @@ static fn check_stream_gain(void)
 
         for (unsigned long long r = 1; r <= 15000; r++)
         {
-                long long g = compositor_stream_gain(r);
+                long long g = (long long)inscan_stream_gain((inscan_u64)r);
 
                 mono &= g >= prev;
                 worst = g - prev > worst ? g - prev : worst;
                 prev = g;
                 bounded &= g >= COMPOSITOR_GAIN_BASE && g <= top;
         }
-        held &= compositor_stream_gain(6000) == top && compositor_stream_gain(10000) == top && compositor_stream_gain(1000) == COMPOSITOR_GAIN_BASE;
+        held &= (long long)inscan_stream_gain(6000) == top && (long long)inscan_stream_gain(10000) == top && (long long)inscan_stream_gain(1000) == COMPOSITOR_GAIN_BASE;
         check("stream gain: the curve rises with the rate, never falls, and has no step (at most 3 of 256ths a hundredth of a notch a second)",
               mono && worst <= 3);
         check("stream gain: 8 px at 10 a second and below, 32 px at 45 and above and held there, and between them between the two",
@@ -12964,7 +12964,7 @@ static fn check_stream_gain(void)
                 compositor_stream_gain_at(2, 9000000000ull);
                 bad |= compositor_stream_gain_at(2, 4000000000ull) != COMPOSITOR_GAIN_BASE;
                 v = compositor_stream_turn(3, 1000000000000ll, top, 0);
-                bad |= compositor_counts(0, v) != WINDOW_COORD_MAX && compositor_counts(0, v) != -WINDOW_COORD_MAX && compositor_counts(0, v) == 0;
+                bad |= prast_counts(0, v) != WINDOW_COORD_MAX && prast_counts(0, v) != -WINDOW_COORD_MAX && prast_counts(0, v) == 0;
                 sum = v;
                 check("stream gain: the same instant is the top, a clock backward is the base, and a trillion 120ths clamps (no wrap)",
                       !bad && sum != 0);
@@ -13068,7 +13068,7 @@ static fn check_stream_notch(void)
               hires == STREAM_NOTCH_8PX);
         huge = compositor_stream_turn(2, 1000000000000ll, COMPOSITOR_GAIN_BASE, 1);
         check("stream notch: a value of a trillion 120ths is a turn clamped to the window's coordinates, not a wrap",
-              compositor_counts(0, huge) == WINDOW_COORD_MAX || compositor_counts(0, huge) == -WINDOW_COORD_MAX);
+              prast_counts(0, huge) == WINDOW_COORD_MAX || prast_counts(0, huge) == -WINDOW_COORD_MAX);
 
         // The kit moves what the stream turns: 100 turns of 24 at 100 percent are 800 px, and at 200 percent 1600 px.
         precise_setup(&p, 100000, 50000);
@@ -14613,7 +14613,7 @@ static fn check_mixer_with(struct ui address_to ui, unsigned int address_to pixe
                 mixer.capture_path = capture_path;
                 mixer_app.font = (string_address) "/fonts/ui.ttf";
                 system_remove_at(AT_FDCWD, capture_path, 0);
-                mixer_page(true);
+                mixer_show(1);
                 check("mixer recording: the microphone, Chromium (two streams) and obs are three strips, and the program that records what plays is none",
                       mixer.recording && s->count == 3 && mixer.big->device == 1);
                 check("mixer recording: the microphone is a strip of its own (a microphone's disc), named as shown, at 50 percent",

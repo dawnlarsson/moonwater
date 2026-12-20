@@ -85,10 +85,10 @@ static int cn_next(long slot, struct cn_seen *s)
 
         if (n < PWIRE_HEADER)
                 return 0;
-        size = (long)(pwire_get32(bytes + 4) & 0xffffff);
+        size = (long)((unsigned)pwire_pod_get32(bytes + 4) & 0xffffff);
         if (PWIRE_HEADER + size > n || size > (long)sizeof s->bytes)
                 return 0;
-        s->id = pwire_get32(bytes), s->opcode = pwire_get32(bytes + 4) >> 24, s->fds = pwire_get32(bytes + 12);
+        s->id = (unsigned)pwire_pod_get32(bytes), s->opcode = (unsigned)pwire_pod_get32(bytes + 4) >> 24, s->fds = (unsigned)pwire_pod_get32(bytes + 12);
         memcpy(s->bytes, bytes + PWIRE_HEADER, (size_t)size);
         pwire_wrote(slot, PWIRE_HEADER + size);
         return pwire_p_next(s->bytes, size, &at, &s->pod) == 0 && pwire_p_struct(&s->pod, &s->m) == 0;
@@ -275,9 +275,9 @@ static void cn_test_stream(void)
                                 while (pwire_p_prop(&props, &key, &value) > 0)
                                 {
                                         if (key == PWIRE_FORMAT_VIDEO)
-                                                video = pwire_get32(value.body);
+                                                video = (unsigned)pwire_pod_get32(value.body);
                                         if (key == PWIRE_FORMAT_SIZE)
-                                                width = pwire_get32(value.body);
+                                                width = (unsigned)pwire_pod_get32(value.body);
                                 }
                 }
                 if (s.id == 2 && s.opcode == 8) // PortUseBuffers
@@ -312,11 +312,11 @@ static void cn_test_stream(void)
                 const int damage[1][4] = {{10, 20, 30, 40}};
 
                 CNCHECK(pwire_frame(slot, 0, 5555, 1, damage, 1) == 1 && cn_signalled == c->trigger_fd, "a frame is told and its eventfd written");
-                CNCHECK(pwire_get32(c->mem + c->io_at) == PWIRE_STATUS_HAVE_DATA && pwire_get32(c->mem + c->io_at + 4) == 0,
+                CNCHECK((unsigned)pwire_pod_get32(c->mem + c->io_at) == PWIRE_STATUS_HAVE_DATA && (unsigned)pwire_pod_get32(c->mem + c->io_at + 4) == 0,
                         "the io area has the buffer");
-                CNCHECK(pwire_get32(c->mem + c->act_at) == PWIRE_ACT_TRIGGERED, "the client's activation is triggered");
-                CNCHECK(pwire_get32(c->meta + 8 + 8) == 5555 && pwire_get32(c->meta + 8 + 24) == 1, "the header has its stamp and its number (after Busy)");
-                CNCHECK(pwire_get32(c->meta + 40) == 10 && pwire_get32(c->meta + 52) == 40, "the damage meta has its rectangle");
+                CNCHECK((unsigned)pwire_pod_get32(c->mem + c->act_at) == PWIRE_ACT_TRIGGERED, "the client's activation is triggered");
+                CNCHECK((unsigned)pwire_pod_get32(c->meta + 8 + 8) == 5555 && (unsigned)pwire_pod_get32(c->meta + 8 + 24) == 1, "the header has its stamp and its number (after Busy)");
+                CNCHECK((unsigned)pwire_pod_get32(c->meta + 40) == 10 && (unsigned)pwire_pod_get32(c->meta + 52) == 40, "the damage meta has its rectangle");
                 CNCHECK(!pwire_ready(slot, cn_time + 100000000ll), "not ready while the client has not run");
                 CNCHECK(pwire_frame(slot, 1, 6666, 2, 0, 0) == 0, "and a frame then is let go");
                 // the client runs: its activation finished, and its stream counts the buffer its program has in the Busy meta
@@ -332,7 +332,7 @@ static void cn_test_stream(void)
                 CNCHECK(pwire_held(slot) == 2, "given back (its count down), it is the source's again; the newest stays held");
                 pwire_put32(c->meta + c->meta_size + 4, 0);
                 CNCHECK(pwire_held(slot) == 2, "the newest told is held whatever its count says (the client's to write)");
-                CNCHECK(pwire_get32(c->meta + c->meta_size + 40) == 0 && pwire_get32(c->meta + c->meta_size + 48) == 640,
+                CNCHECK((unsigned)pwire_pod_get32(c->meta + c->meta_size + 40) == 0 && (unsigned)pwire_pod_get32(c->meta + c->meta_size + 48) == 640,
                         "a frame told without damage says the whole frame changed");
         }
         CNCHECK(pwire_frame(slot, 4, 1, 4, 0, 0) == -1, "a buffer past the source's slots is not one");
@@ -448,7 +448,7 @@ static void cn_test_hostile(void)
                 slot = cn_connected();
                 for (long k = 0; k < n; k++)
                         seed = seed * 1103515245u + 12345u, junk[k] = (unsigned char)(seed >> 16);
-                pwire_put32(junk + 4, (pwire_get32(junk + 4) & 0xff000000u) | (unsigned)(n - 16));
+                pwire_put32(junk + 4, ((unsigned)pwire_pod_get32(junk + 4) & 0xff000000u) | (unsigned)(n - 16));
                 pwire_put32(junk + 12, 0);
                 pwire_put32(junk, seed % 3);
                 pwire_read(slot, junk, n, 0, 0);

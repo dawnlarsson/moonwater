@@ -1056,7 +1056,6 @@ static long popup_fake_take(struct window_row address_to own)
         return 0;
 }
 #define windows_take(own) popup_fake_take(own)
-#ifdef CHECK_terminal
 /*
         What the kit hands the font engine to draw, heard while a check listens (kit_seen.on): each run's text, its length, size,
         flags and faces, for the run's order on the screen to be read back (kit_bidi_check). Every run is drawn as it was.
@@ -1072,7 +1071,7 @@ static struct
         p32 size[KIT_SEEN_RUNS], flags[KIT_SEEN_RUNS], faces_count[KIT_SEEN_RUNS];
         const font_face address_to faces[KIT_SEEN_RUNS][2];
 } kit_seen;
-
+#ifdef CHECK_terminal
 static b64 kit_seen_draw(font_engine address_to e, const font_face address_to const address_to faces, p32 count, const p8 address_to text,
                          positive length, p32 size, p32 flags, const font_target address_to target, b32 x, b32 baseline, p32 colour,
                          p32 background)
@@ -1105,6 +1104,34 @@ static int popmenu_row(const struct ui_popmenu address_to m)
 #undef font_draw
 #endif
 #undef windows_take
+#ifndef host_label
+#define host_label "[Moonwater] "
+#endif
+#ifndef host_say
+#define host_say(...)                  \
+        do                             \
+        {                              \
+                string_format(__VA_ARGS__); \
+                log_flush();           \
+        } while (0)
+#endif
+#ifndef host_refuse
+#define host_refuse(...)                              \
+        ({                                            \
+                string_format(log_error, host_label); \
+                host_say(log_error, __VA_ARGS__);     \
+                (b32)1;                               \
+        })
+#endif
+#define http_stream_open(host, port, seconds) ((void)(host), (void)(port), (void)(seconds), (bipolar)-1)
+#define network_stream_timeout(handle, seconds, microseconds) ((void)(handle), (void)(seconds), (void)(microseconds), false)
+#define http_parse_header_end(bytes, size) ((void)(bytes), (void)(size), (b64)-1)
+#define http_header(bytes, size, name, length, repeated) ((void)(bytes), (void)(size), (void)(name), (void)(length), (void)(repeated), (string_address)null)
+#include "../../src/sh/host/ai.c"
+#undef http_stream_open
+#undef network_stream_timeout
+#undef http_parse_header_end
+#undef http_header
 #include "../../src/canvas/ui/terminal.c"
 #ifdef CHECK_terminal
 #include "../../src/canvas/klog.c"

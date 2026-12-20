@@ -6897,21 +6897,21 @@ static void frame_dated_rows(void)
 {
         positive period = 16666667ull, at = 5000000000ull, wake = 150000ull;
 
-        check("frame: the first frame is dated when it is made", compositor_frame_dated(0, period, at) == at);
-        check("frame: one made a moment after it was due is dated when it was due", compositor_frame_dated(at, period, at + period + wake) == at + period);
-        check("frame: and one made the moment it was due", compositor_frame_dated(at, period, at + period) == at + period);
+        check("frame: the first frame is dated when it is made", prows_frame_dated(0, period, at) == at);
+        check("frame: one made a moment after it was due is dated when it was due", prows_frame_dated(at, period, at + period + wake) == at + period);
+        check("frame: and one made the moment it was due", prows_frame_dated(at, period, at + period) == at + period);
         check("frame: one made a nanosecond short of a period late is still dated when it was due",
-              compositor_frame_dated(at, period, at + 2 * period - 1) == at + period);
-        check("frame: one made a period late is dated as made: nothing was owed in between", compositor_frame_dated(at, period, at + 2 * period) == at + 2 * period);
-        check("frame: one made before it was due is dated as made", compositor_frame_dated(at, period, at + period - 1) == at + period - 1);
-        check("frame: with no period said, as made", compositor_frame_dated(at, 0, at + 5) == at + 5);
+              prows_frame_dated(at, period, at + 2 * period - 1) == at + period);
+        check("frame: one made a period late is dated as made: nothing was owed in between", prows_frame_dated(at, period, at + 2 * period) == at + 2 * period);
+        check("frame: one made before it was due is dated as made", prows_frame_dated(at, period, at + period - 1) == at + period - 1);
+        check("frame: with no period said, as made", prows_frame_dated(at, 0, at + 5) == at + 5);
         {
                 // A thousand frames, each woken 150 microseconds late: the last is dated a thousand periods after the first, where the
                 // latenesses added up it was 150 milliseconds (nine frames) behind.
                 positive dated = at;
 
                 for (int frame = 0; frame < 1000; frame++)
-                        dated = compositor_frame_dated(dated, period, dated + period + wake);
+                        dated = prows_frame_dated(dated, period, dated + period + wake);
                 check("frame: a thousand frames each woken late are a thousand periods, the latenesses not added", dated == at + 1000 * period);
         }
 }
@@ -6933,22 +6933,22 @@ static void present_due_rows(void)
                 {
                         positive old = now - presented < period ? presented + period : now;
 
-                        same &= compositor_present_due(presented, period, v, 0, now) == old && compositor_present_due(presented, period, 0, lead, now) == old &&
-                                compositor_present_due(presented, period, now + 1, lead, now) == old &&
-                                compositor_present_due(presented, period, v, period, now) == old &&
-                                (now < v + period || compositor_present_due(presented, period, v, lead, now) == old);
+                        same &= prows_present_due(presented, period, v, 0, now) == old && prows_present_due(presented, period, 0, lead, now) == old &&
+                                prows_present_due(presented, period, now + 1, lead, now) == old &&
+                                prows_present_due(presented, period, v, period, now) == old &&
+                                (now < v + period || prows_present_due(presented, period, v, lead, now) == old);
                 }
         check("present: with no lead, no vblank's stamp, a stamp ahead of the clock, a lead of a period, or a vblank a period old, it is due as it was", same);
         check("present: the moment a flip lands, the next is due the lead before the vblank after it",
-              compositor_present_due(last, period, v, lead, v + 50000) == v + period - lead);
-        check("present: and still then a millisecond on", compositor_present_due(last, period, v, lead, v + 1000000) == v + period - lead);
-        check("present: at that time it is due now", compositor_present_due(last, period, v, lead, v + period - lead) == v + period - lead);
+              prows_present_due(last, period, v, lead, v + 50000) == v + period - lead);
+        check("present: and still then a millisecond on", prows_present_due(last, period, v, lead, v + 1000000) == v + period - lead);
+        check("present: at that time it is due now", prows_present_due(last, period, v, lead, v + period - lead) == v + period - lead);
         check("present: past it and before the vblank it is due at once, late as it is",
-              compositor_present_due(last, period, v, lead, v + period - 1000) == v + period - 1000);
+              prows_present_due(last, period, v, lead, v + period - 1000) == v + period - 1000);
         check("present: a present made a moment ago holds the next for half a period, whatever the vblank says",
-              compositor_present_due(v + period - lead, period, v, lead, v + period - lead + 1000) == v + period - lead + period / 2);
+              prows_present_due(v + period - lead, period, v, lead, v + period - lead + 1000) == v + period - lead + period / 2);
         check("present: a vblank a period old is no vblank to go by: a period after the last present",
-              compositor_present_due(v + period / 2, period, v, lead, v + period) == v + period / 2 + period);
+              prows_present_due(v + period / 2, period, v, lead, v + period) == v + period / 2 + period);
         {
                 // A steady run: each flip lands at its vblank, and each present is made the lead before the next one, a period apart.
                 positive presented = last, vblank = v, now = v + 30000;
@@ -6956,7 +6956,7 @@ static void present_due_rows(void)
 
                 for (int frame = 0; frame < 500; frame++)
                 {
-                        positive due = compositor_present_due(presented, period, vblank, lead, now);
+                        positive due = prows_present_due(presented, period, vblank, lead, now);
 
                         steady &= due == vblank + period - lead;
                         presented = due; // dated as made, as the loop dates a late one
@@ -6988,7 +6988,7 @@ static void present_due_rows(void)
                 b32 rule = true;
 
                 for (unsigned int at = 0; at < sizeof(leads) / sizeof(leads[0]); at++)
-                        rule &= compositor_lead_of(leads[at].worst, leads[at].timed, leads[at].widen, leads[at].period) == leads[at].lead;
+                        rule &= prows_lead_of(leads[at].worst, leads[at].timed, leads[at].widen, leads[at].period) == leads[at].lead;
                 check("present: the lead is the worst present measured, half as much again, a millisecond and the misses' widening, none where that does not fit the period", rule);
         }
         {
@@ -7016,8 +7016,8 @@ static void present_due_rows(void)
 
                 for (unsigned int at = 0; at < sizeof(dues) / sizeof(dues[0]); at++)
                 {
-                        positive lead = compositor_lead_of(dues[at].worst, dues[at].timed, dues[at].widen, dues[at].period);
-                        positive due = compositor_present_due((positive)((long long)v + dues[at].presented), dues[at].period, (positive)((long long)v + dues[at].vblank), lead,
+                        positive lead = prows_lead_of(dues[at].worst, dues[at].timed, dues[at].widen, dues[at].period);
+                        positive due = prows_present_due((positive)((long long)v + dues[at].presented), dues[at].period, (positive)((long long)v + dues[at].vblank), lead,
                                                               (positive)((long long)v + dues[at].now));
 
                         if (due != (positive)((long long)v + dues[at].due))
@@ -7027,7 +7027,7 @@ static void present_due_rows(void)
                 if (!table)
                         string_format(log, "present: the first wrong entry of the table is %p\n", (positive)wrong);
                 check("present: and with no vblank's stamp (a headless compositor) it is the old rule whatever was measured",
-                      compositor_present_due(v - period + 100000ull, period, 0, compositor_lead_of(2000000ull, 32, 0, period), v + 50000ull) == v + 100000ull);
+                      prows_present_due(v - period + 100000ull, period, 0, prows_lead_of(2000000ull, 32, 0, period), v + 50000ull) == v + 100000ull);
         }
         {
                 positive was_period = compositor.period, was_when = compositor.flip_when;
@@ -7045,14 +7045,14 @@ static void present_due_rows(void)
                 compositor_late_landed(v + 2 * period);
                 check("present: its flip landing a vblank later is one, and widens the lead at once by a quarter of a period",
                       compositor_late.missed == 1 && compositor_late.composed.widen == period / 4 &&
-                          compositor_lead_of(2000000ull, 32, compositor_late.composed.widen, period) == 4000000ull + period / 4);
+                          prows_lead_of(2000000ull, 32, compositor_late.composed.widen, period) == 4000000ull + period / 4);
                 compositor_late_begin(0, v + period);
                 check("present: a present by the old rule is for no vblank", compositor_late.aim == 0);
                 compositor_late_landed(v + 9 * period);
                 check("present: and its flip, whenever it lands, is no miss, and one of the calm", compositor_late.missed == 1 && compositor_late.composed.calm == 1);
                 compositor_late_begin(lead, v + period - lead), compositor_late_landed(v + 2 * period);
                 check("present: a second miss while widened is the old rule: the lead is none, and the next calm is twice as long",
-                      compositor_late.missed == 2 && compositor_late.composed.widen == period && compositor_lead_of(2000000ull, 32, compositor_late.composed.widen, period) == 0 &&
+                      compositor_late.missed == 2 && compositor_late.composed.widen == period && prows_lead_of(2000000ull, 32, compositor_late.composed.widen, period) == 0 &&
                           compositor_late.composed.calm_need == 2 * COMPOSITOR_LEAD_CALM);
                 for (unsigned int landed = 0; landed < 2 * COMPOSITOR_LEAD_CALM - 1; landed++)
                         compositor_late_begin(0, v + period), compositor_late_landed(v + period);
@@ -7073,10 +7073,10 @@ static void present_due_rows(void)
 
                         for (unsigned int frame = 0; frame < 20000; frame++)
                         {
-                                positive given = compositor_lead_of(measured, 32, compositor_late.composed.widen, period);
+                                positive given = prows_lead_of(measured, 32, compositor_late.composed.widen, period);
 
                                 none += given == 0;
-                                odd += given && given != compositor_lead_of(measured, 32, 0, period) && given != compositor_lead_of(measured, 32, period / 4, period);
+                                odd += given && given != prows_lead_of(measured, 32, 0, period) && given != prows_lead_of(measured, 32, period / 4, period);
                                 compositor_late_begin(given, given ? v + period - given : v + period);
                                 compositor_late_landed(given ? v + 2 * period : v + period);
                         }
@@ -7086,7 +7086,7 @@ static void present_due_rows(void)
                         // A 4K job longer than a period: measured, it is no lead at all, no present is made late and none misses.
                         for (unsigned int frame = 0; frame < 1000; frame++)
                         {
-                                positive given = compositor_lead_of(20000000ull, 32, compositor_late.composed.widen, period);
+                                positive given = prows_lead_of(20000000ull, 32, compositor_late.composed.widen, period);
 
                                 compositor_late_begin(given, v + period);
                                 compositor_late_landed(v + 2 * period);
@@ -7384,7 +7384,7 @@ static void vrr_rows(void)
                       compositor_present_at(1, 0, v + 50000ull) == v + 50000ull && compositor_present_at(1, lead, v + 1) == v + 1);
                 check("tearing: every other present keeps the rule, the lead before the vblank after the last",
                       compositor_present_at(0, lead, v + 50000ull) == v + period - lead &&
-                          compositor_present_at(0, lead, v + 50000ull) == compositor_present_due(compositor.presented, period, v, lead, v + 50000ull));
+                          compositor_present_at(0, lead, v + 50000ull) == prows_present_due(compositor.presented, period, v, lead, v + 50000ull));
                 compositor.presented = v - 10 * period, compositor.flip_when = v - 9 * period;
                 check("vrr: a present for an idle screen is due at once by the same rule (a screen at variable refresh then shows it at once)",
                       compositor_present_at(0, lead, v) == v);
@@ -7486,7 +7486,7 @@ static void grab_protocol_rows(void)
         compositor.pointer_x = 100, compositor.pointer_y = 200;
         compositor_button(COMPOSITOR_BTN_LEFT, 1);
         compositor.pointer_x = 120, compositor.pointer_y = 200;
-        compositor_drag_begin_client(0);
+        compositor_drag_start_client(0);
         check("client drag: floats immediately when pointer already moved past press slop",
               compositor.drag == 0 && compositor.arranged[0] == COMPOSITOR_FLOATING);
         compositor_drag_stop(0);
@@ -7501,7 +7501,7 @@ static void grab_protocol_rows(void)
         compositor.pointer_x = 100, compositor.pointer_y = 200;
         compositor_button(COMPOSITOR_BTN_LEFT, 1);
         compositor.pointer_x = 101, compositor.pointer_y = 200;
-        compositor_drag_begin_client(0);
+        compositor_drag_start_client(0);
         check("client drag: stays arranged until slop threshold is crossed",
               compositor.drag == 0 && compositor.arranged[0] == COMPOSITOR_MAXIMIZED);
         compositor_drag_stop(0);

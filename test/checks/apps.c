@@ -860,7 +860,7 @@ b32 main()
                                 positive at = left - 1, y = at / 700, x = at % 700;
                                 unsigned int pixel = frames_pixels[y * 700 + x];
 
-                                frames_pixels[y * GALLERY_W + x] = ui_over(pixel, 0xff000000u | glass);
+                                frames_pixels[y * GALLERY_W + x] = ui_text_over(pixel, 0xff000000u | glass);
                         }
                         frames_write((string_address)(dark ? "settings-dark" : "settings-light"), 0, 0, 0, 700, 520);
                 }
@@ -965,7 +965,7 @@ b32 main()
                         positive at = left - 1, y = at / (positive)launcher.width, x = at % (positive)launcher.width;
                         unsigned int pixel = frames_pixels[y * GALLERY_W + x];
 
-                        frames_pixels[y * GALLERY_W + x] = ui_over(pixel, 0xff000000u | 0x2b2b2eu);
+                        frames_pixels[y * GALLERY_W + x] = ui_text_over(pixel, 0xff000000u | 0x2b2b2eu);
                 }
                 frames_write((string_address) "launcher", 0, 0, 0, launcher.width, launcher.height);
                 // A dropdown is glass too (ui_popmenu_look): its menu over the same glass, no face and no outline, its hot choice lit.
@@ -990,7 +990,7 @@ b32 main()
                                 positive at = left - 1, y = at / (positive)menu.width, x = at % (positive)menu.width;
                                 unsigned int pixel = frames_pixels[y * GALLERY_W + x];
 
-                                frames_pixels[y * GALLERY_W + x] = ui_over(pixel, 0xff000000u | 0x2b2b2eu);
+                                frames_pixels[y * GALLERY_W + x] = ui_text_over(pixel, 0xff000000u | 0x2b2b2eu);
                         }
                         frames_write((string_address) "menu", 0, 0, 0, menu.width, menu.height);
                 }
@@ -2119,7 +2119,7 @@ static fn ui_over_check(void)
                                         p = XORSHIFT32(state);
                                 if (k & 2)
                                         u = XORSHIFT32(state);
-                                same &= ui_over(p, u) == ui_over_reference(p, u);
+                                same &= ui_text_over(p, u) == ui_over_reference(p, u);
                                 drawn++;
                         }
         for (unsigned int lane = 0; lane < 4; lane++)
@@ -2127,9 +2127,9 @@ static fn ui_over_check(void)
                 {
                         unsigned int p = 0xffffffffu, u = v << (lane * 8);
 
-                        same &= ui_over(p, u) == ui_over_reference(p, u);
+                        same &= ui_text_over(p, u) == ui_over_reference(p, u);
                         p = 0xc0000000u | (v << (lane * 8));
-                        same &= ui_over(p, 0x80808080u) == ui_over_reference(p, 0x80808080u);
+                        same &= ui_text_over(p, 0x80808080u) == ui_over_reference(p, 0x80808080u);
                         drawn++;
                 }
         check("ui_over: the body gives the C's bytes for every alpha pair and for lanes at their edges", same && drawn > 0);
@@ -7895,10 +7895,12 @@ static fn check_kit_defaults(struct ui address_to wui)
                 editor.ui = ui;
                 editor.width = 600, editor.height = 300, editor.own.stride = 600;
                 editor.count = 0;
+                ui_dock_ws_init(&editor.dock);
                 // A control the kit holds from an earlier press takes the strip's events (the view hands a held control's to it): the tabs start with none held.
                 ui_kit_held = null;
                 editor_open(null), editor_open(null), editor_open(null);
                 editor.tab = 0;
+                ui_dock_ws_focus_tab(&editor.dock, 0);
                 {
                         unsigned long was = ui_kit_calls;
 
@@ -7909,28 +7911,35 @@ static fn check_kit_defaults(struct ui address_to wui)
                                 check("kit calls: a draw of the editor is made of painter calls", ui_kit_calls - was > 0);
                         }
                 }
-                at_x = ui_tab_left(&editor.ui, &editor.strip, 2) + ui_tab_width(&editor.ui, &editor.strip, 2) / 2;
-                at_y = editor.strip.y * editor.ui.scale / 100 + editor.strip.h * editor.ui.scale / 100 / 2;
+                {
+                        struct ui_dock_ws_bar bar = {0};
+                        struct ui_dock_ws_ops ops = editor_dock_ops();
+
+                        ui_dock_ws_bar_of(&editor.ui, &editor.dock, &ops, editor.dock.root, editor.text_box.w, &bar);
+                        at_x = editor.text_box.x + bar.rx + bar.widths[0] + bar.widths[1] + bar.widths[2] / 2;
+                        at_y = editor.text_box.y + bar.ry + ui_dev(&editor.ui, 32) / 2;
+                }
                 ui_event_context(&(struct window_event){WINDOW_EVENT_MOTION, 0, at_x, at_y});
                 editor_event(&(struct window_event){WINDOW_EVENT_BUTTON, WINDOW_KEY_DOWN, 0x110, 0});
-                tabs_ok = editor.tab == 0;
+                tabs_ok = editor.tab == 2;
                 editor_event(&(struct window_event){WINDOW_EVENT_BUTTON, 0, 0x110, 0});
                 tabs_ok = tabs_ok && editor.tab == 2;
-                // The strip is clear of the window's edges and its rounded corner: the window's margin in from its start, a gap from its
-                // top, the first tab's pill starting there; reading from the right, the margin in from the right edge, where the first tab ends.
+                // The dock tab bar spans the top of the workspace and leaves room on the right for the window's own buttons.
                 for (int rtl = 0; rtl < 2; rtl++)
                 {
-                        int first, wide = 600 * 100 / editor.ui.scale; // the window's width in logical pixels, the strip's
+                        struct ui_dock_ws_bar bar = {0};
+                        struct ui_dock_ws_ops ops = editor_dock_ops();
 
                         ui_kit.rtl = rtl;
                         editor_draw(pixels);
-                        first = ui_tab_left(&editor.ui, &editor.strip, 0);
-                        inset_ok[rtl] = editor.strip.y == UI_GAP2 && editor.strip.h == UI_ROW_DENSE &&
-                                        (rtl ? editor.strip.x + editor.strip.w == wide - UI_PAD && first + ui_tab_width(&editor.ui, &editor.strip, 0) == wide - UI_PAD
-                                             : editor.strip.x == UI_PAD && first == UI_PAD);
+                        inset_ok[rtl] = ui_dock_ws_bar_of(&editor.ui, &editor.dock, &ops, editor.dock.root, editor.text_box.w, &bar) &&
+                                        bar.rx == 0 && bar.ry == 0 && bar.ntabs == 3 &&
+                                        bar.right == editor.text_box.w - ui_dev(&editor.ui, 108) &&
+                                        bar.total > 0 && bar.total <= bar.right;
                 }
                 ui_kit.rtl = 0;
                 editor.count = 0;
+                ui_dock_ws_init(&editor.dock);
         }
         check("editor tabs: a mouse press and release on a tab choose it, as the kit's tabs do", tabs_ok);
         check("editor tabs: the strip is the window's margin in from its start and a gap from its top, its first pill clear of the corner", inset_ok[0]);
@@ -10060,7 +10069,7 @@ static fn editor_tabs_check(struct ui address_to wui)
                 bipolar pid;
 
                 check("editor tabs: a terminal tab opens after the others", editor_open_terminal() && editor.count == before + 1);
-                pid = editor.tabs[before].pty_pid;
+                pid = editor.tabs[before].shell ? editor.tabs[before].shell->child : -1;
                 editor_close_tab_at((int)before);
                 while (editor_reap_count > 0 && spin++ < 2000)
                         editor_tick(33000000l, null), process_nap_ns(1000000);
@@ -10136,21 +10145,28 @@ static fn editor_tabs_check(struct ui address_to wui)
                 // Closable + addable file tabs: '+' opens a new tab, 'x' closes a tab, middle-click closes a tab, binary auto-opens hex.
                 {
                         char bin_path[96];
-                        int ax, ay, cx, cy, count_after_add, count_after_close;
+                        struct ui_dock_ws_bar bar = {0};
+                        struct ui_dock_ws_ops ops;
+                        int ax, ay, cx, count_after_add, count_after_close;
 
                         editor.width = 600, editor.height = 300, editor.own.stride = 600;
                         editor.count = 0;
+                        ui_dock_ws_init(&editor.dock);
                         ui_kit_held = null;
                         editor_open(null);
                         editor_draw(pixels);
-                        ax = ui_dev(&editor.ui, ui_tabs_add_left(&editor.ui, &editor.strip) + UI_TAB_ADD_W / 2);
-                        ay = ui_dev(&editor.ui, editor.strip.y + editor.strip.h / 2);
+                        ops = editor_dock_ops();
+                        ui_dock_ws_bar_of(&editor.ui, &editor.dock, &ops, editor.dock.root, editor.text_box.w, &bar);
+                        ax = editor.text_box.x + bar.rx + bar.total + ui_dev(&editor.ui, 16);
+                        ay = editor.text_box.y + bar.ry + ui_dev(&editor.ui, 16);
                         ui_event_context(&(struct window_event){WINDOW_EVENT_MOTION, 0, ax, ay});
                         editor_event(&(struct window_event){WINDOW_EVENT_BUTTON, WINDOW_KEY_DOWN, 0x110, 0});
                         editor_event(&(struct window_event){WINDOW_EVENT_BUTTON, 0, 0x110, 0});
                         count_after_add = editor.count;
                         editor_draw(pixels);
-                        cx = ui_dev(&editor.ui, ui_tab_close_left(&editor.ui, &editor.strip, 1) + UI_TAB_CLOSE_W / 2);
+                        ops = editor_dock_ops();
+                        ui_dock_ws_bar_of(&editor.ui, &editor.dock, &ops, editor.dock.root, editor.text_box.w, &bar);
+                        cx = editor.text_box.x + bar.rx + bar.widths[0] + bar.widths[1] - ui_dev(&editor.ui, 13);
                         ui_event_context(&(struct window_event){WINDOW_EVENT_MOTION, 0, cx, ay});
                         editor_event(&(struct window_event){WINDOW_EVENT_BUTTON, WINDOW_KEY_DOWN, 0x110, 0});
                         editor_event(&(struct window_event){WINDOW_EVENT_BUTTON, 0, 0x110, 0});

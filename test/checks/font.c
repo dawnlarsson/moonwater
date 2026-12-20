@@ -4950,7 +4950,7 @@ static fn check_strip(void)
                 }
                 for (positive i = 0; i < sizeof(asm_into); i++)
                         asm_into[i] = c_into[i] = (p8)(i * 37 + trial);
-                font_strip16(asm_into, stride, source, source_stride, rows);
+                memory_copy_strip_16(asm_into, stride, source, source_stride, rows);
                 for (positive r = 0; r < rows; r++)
                         for (positive k = 0; k < 16; k++)
                                 c_into[r * stride + k] = source[r * source_stride + k];

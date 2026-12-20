@@ -4211,7 +4211,7 @@ static fn check_settings_stuck_child(void)
         // It goes once it runs again, and is reaped then.
         system_call_2(syscall(kill), (positive)child, SIGKILL);
         system_call_2(syscall(kill), (positive)child, SIGCONT);
-        for (int tries = 0; tries < 200 && settings_left_reap(); tries++)
+        for (int tries = 0; tries < 200 && ui_job_left_reap(); tries++)
         {
                 timespec nap = {0, 10000000};
 

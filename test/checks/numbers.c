@@ -2409,9 +2409,11 @@ static p8 table_selected[] = {0};
 
 static fn table_render(string_address value, positive mode)
 {
+        p32 selected[] = {0};
+
         table_reset();
         ul_table(mode == 2 ? "test" : null, address_of value, 1,
-                 table_columns, table_selected, 1, true, mode == 1, table_field);
+                 table_columns, selected, 1, true, mode == 1, table_field);
 }
 
 static p8 table_hex_digit(p8 nibble)
@@ -3134,19 +3136,32 @@ static fn table_limit_checks(void)
 
         //      Answers which of the three things happened, as the shared
         //      reader does, and hands back the name it could not place.
+        count = 0;
         check("prlimit preserves duplicate selected columns",
-              ul_limit_columns("soft,SOFT,units", selected, array_count(selected), &count,
-                               refused) == UL_COLUMNS_OK &&
+              name_list_columns("soft,SOFT,units", ul_limit_definitions,
+                                sizeof(ul_limit_definitions[0]), UL_LIMIT_COLUMNS,
+                                selected, &count, array_count(selected), refused,
+                                UL_COLUMN_NAME) == UL_COLUMNS_OK &&
               count == 3 && selected[0] == UL_LIMIT_SOFT &&
               selected[1] == UL_LIMIT_SOFT && selected[2] == UL_LIMIT_UNITS);
+        count = 0;
         check("prlimit rejects appended defaults syntax",
-              ul_limit_columns("+SOFT", selected, array_count(selected), &count,
-                               refused) == UL_COLUMNS_UNKNOWN);
+              name_list_columns("+SOFT", ul_limit_definitions,
+                                sizeof(ul_limit_definitions[0]), UL_LIMIT_COLUMNS,
+                                selected, &count, array_count(selected), refused,
+                                UL_COLUMN_NAME) == UL_COLUMNS_UNKNOWN);
+        count = 0;
         check("prlimit refuses an empty list without a word",
-              ul_limit_columns("", selected, array_count(selected), &count, refused) == UL_COLUMNS_EMPTY);
+              name_list_columns("", ul_limit_definitions,
+                                sizeof(ul_limit_definitions[0]), UL_LIMIT_COLUMNS,
+                                selected, &count, array_count(selected), refused,
+                                UL_COLUMN_NAME) == UL_COLUMNS_EMPTY);
+        count = 0;
         check("prlimit names the column it does not know",
-              ul_limit_columns("soft,nosuch", selected, array_count(selected), &count,
-                               refused) == UL_COLUMNS_UNKNOWN &&
+              name_list_columns("soft,nosuch", ul_limit_definitions,
+                                sizeof(ul_limit_definitions[0]), UL_LIMIT_COLUMNS,
+                                selected, &count, array_count(selected), refused,
+                                UL_COLUMN_NAME) == UL_COLUMNS_UNKNOWN &&
               !string_compare(refused, "nosuch"));
 }
 

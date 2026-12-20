@@ -25604,7 +25604,7 @@ b32 main(void)
                                 (void)system_wait4_retry((b32)pid, address_of st_wait, 0, null);
 
                                 {
-                                        bipolar hend = http_header_end(resp, got);
+                                        bipolar hend = http_parse_header_end(resp, got);
                                         ipp_reader ir;
 
                                         check("live Unix-socket chunked Print-Job returned HTTP 200 + IPP OK",

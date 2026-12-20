@@ -274,9 +274,9 @@ static fn icheck_window(void)
         check("installer apps: online, Chrome and SSH chosen", installer.choice.profiles == (INSTALLER_CHROME | INSTALLER_SSH));
         installer_act(1);
         check("installer steps: Apps goes to the review", installer.step == INSTALLER_STEP_REVIEW && !installer_can_next());
-        check("installer confirm: a key the machine's own keyboard sent is a hand's", installer_hand_of(&key));
+        check("installer confirm: a key the machine's own keyboard sent is a hand's", ui_event_hand(&key));
         key.flags |= WINDOW_EVENT_VIRTUAL;
-        check("installer confirm: one a virtual device sent is not", !installer_hand_of(&key));
+        check("installer confirm: one a virtual device sent is not", !ui_event_hand(&key));
         installer.hand = false;
         check("installer confirm: Install from virtual input is refused, and says how it is done",
               !installer_install() && installer.step == INSTALLER_STEP_REVIEW && installer.big->note[0] && installer.child == 0);
