@@ -33567,6 +33567,7 @@ struct ui_dock_ws
         int hover_node, hover_tab, hover_close, hover_add;
         int drag_grab;        // the pointer's x less the pressed tab's left: a dragged tab stays under the finger where it was taken
         int arm_how, arm_tid; // a close armed by a press (1: the cross, 2: the middle button), done by the release over the same tab
+        struct ui_click bar_click;
 };
 
 struct ui_dock_ws_ops
@@ -33596,6 +33597,7 @@ static fn ui_dock_ws_init(struct ui_dock_ws address_to ws)
         ws->drop_node = -1, ws->drop_zone = -1, ws->drop_idx = -1;
         ws->hover_node = -1, ws->hover_tab = -1, ws->hover_close = 0, ws->hover_add = -1;
         ws->drag_grab = 0, ws->arm_how = 0, ws->arm_tid = -1;
+        memory_zero(&ws->bar_click, sizeof(ws->bar_click));
 }
 
 static int ui_dock_ws_alloc(struct ui_dock_ws address_to ws)
@@ -33872,7 +33874,8 @@ static int ui_dock_ws_step(const struct ui_dock_ws address_to ws, int tid, int s
         return tid;
 }
 
-// The tab that comes forward when tid closes: the one right of it on its bar, or left of it when it is the last. tid when alone.
+// The tab that comes forward when tid closes: the one right of it on its bar, or left of it when it is the last;
+// when alone on its bar, another pane's active tab (or first tab), else tid.
 static int ui_dock_ws_neighbour(const struct ui_dock_ws address_to ws, int tid)
 {
         for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
@@ -33883,12 +33886,28 @@ static int ui_dock_ws_neighbour(const struct ui_dock_ws address_to ws, int tid)
                         continue;
                 for (int k = 0; k < count; k++)
                         if ((int)n->tabs[k] == tid)
-                                return count < 2 ? tid : (int)n->tabs[k + 1 < count ? k + 1 : k - 1];
+                        {
+                                if (count >= 2)
+                                        return (int)n->tabs[k + 1 < count ? k + 1 : k - 1];
+                                i = UI_DOCK_MAX_NODES;
+                                break;
+                        }
+        }
+        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
+        {
+                const struct ui_dock_node address_to n = &ws->nodes[i];
+                int count = (int)n->ntabs;
+                if (n->kind != UI_DOCK_TABS || count <= 0)
+                        continue;
+                if ((int)n->active < count && (int)n->tabs[n->active] != tid)
+                        return (int)n->tabs[n->active];
+                for (int k = 0; k < count; k++)
+                        if ((int)n->tabs[k] != tid)
+                                return (int)n->tabs[k];
         }
         return tid;
 }
 
-// How far from the workspace's left the top bars' tabs and add buttons reach: the window's grab band starts past it.
 /* The tab keys, every dock's: Ctrl+Tab and Ctrl+Shift+Tab, Ctrl+Page Down and Ctrl+Page Up go to the next and the previous tab in the
    bars' order; Ctrl+Shift+T opens a tab as the '+' does, in the focused leaf; Ctrl+Shift+W closes the focused tab as its cross does. */
 static b32 ui_dock_ws_key(struct ui_dock_ws address_to ws, const struct window_event address_to event, const struct ui_dock_ws_ops address_to ops)
@@ -33938,24 +33957,6 @@ static b32 ui_dock_ws_key(struct ui_dock_ws address_to ws, const struct window_e
         if ((flags & WINDOW_KEY_SHIFT) && ui_key_letter(event) == 'w' && ops->on_close && tid >= 0)
                 return ops->on_close(tid), true;
         return false;
-}
-
-static int ui_dock_ws_reach(struct ui address_to ui, struct ui_dock_ws address_to ws, const struct ui_dock_ws_ops address_to ops, int aw, int ah)
-{
-        int reach = 0;
-        if (ws->root < 0 || ws->root >= UI_DOCK_MAX_NODES)
-                return 0;
-        ui_dock_layout(ws->nodes, (ui_u32)ws->root, aw, ah, ui_dock_ws_gutter(ui), ws->rects);
-        for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
-        {
-                struct ui_dock_ws_bar b;
-                if (!ui_dock_ws_bar_of(ui, ws, ops, i, aw, &b) || b.ry != 0 || !b.ntabs)
-                        continue;
-                int far = b.left + b.total + (ops->on_add ? ui_dev(ui, 32) : 0);
-                far = far < b.right ? far : b.right;
-                reach = far > reach ? far : reach;
-        }
-        return reach;
 }
 
 // Whether the workspace shows more than one leaf: its panes are side by side or one over another.
@@ -34288,6 +34289,7 @@ static fn ui_dock_ws_cancel(struct ui_dock_ws address_to ws)
         ws->drag_node = -1, ws->drag_tab = -1, ws->dragging = false, ws->tear_off = false, ws->drag_grab = 0;
         ws->drop_node = -1, ws->drop_zone = -1, ws->drop_idx = -1;
         ws->split_drag = -1;
+        memory_zero(&ws->bar_click, sizeof(ws->bar_click));
 }
 
 // Every press and release over the bars: a tab goes to the front on its press and can be dragged from there (along its bar, onto another
@@ -34332,6 +34334,8 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                 }
                 if (ws->drag_tab >= 0)
                 {
+                        if ((int)event->a <= -0x3000 || (int)event->b <= -0x3000)
+                                return true;
                         ui_kit_shape = WINDOW_POINTER_HAND;
                         ws->drag_x = (int)event->a, ws->drag_y = (int)event->b;
                         if (!ws->dragging && ui_touch_past(ws->drag_x0, ws->drag_y0, (int)event->a, (int)event->b, ui_dev(ui, 8)))
@@ -34341,7 +34345,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                 int tear = ui_dev(ui, 28);
                                 ws->tear_off = false, ws->drop_idx = -1;
                                 if (ops->on_tear_off && ops->tab_count > 1 &&
-                                    (int)event->a > -UI_TREE_MOST / 2 && (int)event->b > -UI_TREE_MOST / 2 &&
+                                    ws->drag_node >= 0 && ws->drag_node < UI_DOCK_MAX_NODES &&
                                     ((int)event->a < -tear || (int)event->b < -tear ||
                                      (int)event->a >= win_w + tear || (int)event->b >= win_h + tear))
                                 {
@@ -34465,10 +34469,11 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                 struct ui_dock_hit_out ho;
                 ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
                 if (hk == UI_DOCK_HIT_SPLITTER && (p32)event->a == UI_POINTER_LEFT)
-                        return ws->split_drag = ho.node, true;
+                        return ws->bar_click.count = 0, ws->split_drag = ho.node, true;
                 int tid = ui_dock_ws_tab_under(ui, ws, ops, aw, lx, ly, hk, &ho, &node, &place, &on_close, &add);
                 if (tid >= 0)
                 {
+                        ws->bar_click.count = 0;
                         struct ui_dock_node address_to n = &ws->nodes[node];
                         b32 cross = on_close && (place == (int)n->active || (ws->hover_node == node && ws->hover_tab == place));
                         if ((p32)event->a == UI_POINTER_RIGHT && ops->on_menu)
@@ -34500,10 +34505,22 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                 }
                 else if (add >= 0)
                 {
+                        ws->bar_click.count = 0;
                         ws->active_leaf = add;
                         ops->on_add(add, (p32)event->a == UI_POINTER_RIGHT, ui_kit.pointer_x, ui_kit.pointer_y);
                         return true;
                 }
+                else if ((hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE) && (p32)event->a == UI_POINTER_LEFT &&
+                         ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && ws->nodes[ho.node].kind == UI_DOCK_TABS)
+                {
+                        unsigned int act = WINDOW_GRAB_MOVE;
+                        if (ui_click_again(&ws->bar_click, ui_kit.now, ui_kit.pointer_x, ui_kit.pointer_y, ui->scale) == 2)
+                                ws->bar_click.count = 0, act = WINDOW_GRAB_MAXIMIZE;
+                        if (ui_app_running && ui_app_running->own)
+                                windows_grab_ask(ui_app_running->own, act);
+                        return true;
+                }
+                ws->bar_click.count = 0;
                 if (hk == UI_DOCK_HIT_CONTENT && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES && ws->nodes[ho.node].kind == UI_DOCK_TABS)
                 {
                         struct ui_dock_node address_to n = &ws->nodes[ho.node];

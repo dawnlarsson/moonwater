@@ -33,7 +33,7 @@ static unsigned int alternate_head, alternate_rows, history_lines;
 static unsigned char charset_g0, charset_g1, charset_gl;
 static p8 escape_kind, csi_intermediate;
 
-static unsigned int shown_row, shown_column, cursor_shape;
+static unsigned int shown_row, shown_column, shown_length_was = ~0u, cursor_shape;
 static b32 shown, shown_block;
 static unsigned short shown_marks;
 
@@ -1767,17 +1767,21 @@ static fn cursor_hide()
                 cell_turn(cell);
         else
                 cell->flags &= (unsigned short)~shown_marks;
+        if (shown_length_was != ~0u && address_to row_length(shown_row) == shown_column + 1 &&
+            cell->character == ' ' && cell->ink == 7 && cell->paper == 0 && !cell->flags)
+                address_to row_length(shown_row) = shown_length_was;
         touch(shown_row);
-        shown = false;
+        shown = false, shown_length_was = ~0u;
 }
 
 static fn SPARE cursor_show()
 {
-        unsigned int at = column < COLUMNS ? column : COLUMNS - 1;
+        unsigned int at = column < COLUMNS ? column : COLUMNS - 1, prev;
         struct window_cell address_to cell;
 
         if (shown || !cursor_visible)
                 return;
+        prev = address_to row_length(row);
         reach(row, at + 1);
         cell = row_cells(row) + at;
         shown_block = cursor_shape < 3;
@@ -1787,6 +1791,7 @@ static fn SPARE cursor_show()
                 shown_marks = (unsigned short)((cursor_shape >= 5 ? WINDOW_CELL_BAR : WINDOW_CELL_UNDERLINE) & ~cell->flags),
                 cell->flags |= shown_marks;
         shown_row = row, shown_column = at, shown = true;
+        shown_length_was = at + 1 > prev ? prev : ~0u;
         touch(row);
 }
 
@@ -2489,7 +2494,7 @@ fn regrid(b32 master)
         region_top = 0, region_bottom = ROWS, line_drawn = line_view = 0;
         if (line_editing)
                 line_show();
-        shown = false;
+        shown = false, shown_length_was = ~0u;
         touch_all();
         window_grid(window, COLUMNS, ROWS);
         if (master >= 0 || cursor_was_shown)
@@ -2520,7 +2525,7 @@ struct term_state
         unsigned int alternate_head, alternate_rows, history_lines;
         unsigned char charset_g0, charset_g1, charset_gl;
         p8 escape_kind, csi_intermediate;
-        unsigned int shown_row, shown_column, cursor_shape;
+        unsigned int shown_row, shown_column, shown_length_was, cursor_shape;
         b32 shown, shown_block;
         unsigned short shown_marks;
         struct cursor_state cursor_saved, cursor_primary;
@@ -2560,6 +2565,7 @@ static fn term_state_init(struct term_state *s, struct window *win, unsigned int
         s->region_top = 0, s->region_bottom = rows;
         s->touched_top = 0, s->touched_bottom = rows;
         s->autowrap = true, s->cursor_visible = true;
+        s->shown_length_was = ~0u;
         s->cursor_saved = (struct cursor_state){0, 0, 7, 0, 0, false};
         s->cursor_primary = (struct cursor_state){0, 0, 7, 0, 0, false};
         memory_fill_u64_aligned(s->tab_stop, sizeof(s->tab_stop) / 8, 0x0101010101010101ul);
@@ -2582,7 +2588,7 @@ static fn term_state_save(struct term_state *s)
         s->alternate_head = alternate_head, s->alternate_rows = alternate_rows, s->history_lines = history_lines;
         s->charset_g0 = charset_g0, s->charset_g1 = charset_g1, s->charset_gl = charset_gl;
         s->escape_kind = escape_kind, s->csi_intermediate = csi_intermediate;
-        s->shown_row = shown_row, s->shown_column = shown_column, s->cursor_shape = cursor_shape;
+        s->shown_row = shown_row, s->shown_column = shown_column, s->shown_length_was = shown_length_was, s->cursor_shape = cursor_shape;
         s->shown = shown, s->shown_block = shown_block, s->shown_marks = shown_marks;
         s->cursor_saved = cursor_saved, s->cursor_primary = cursor_primary;
         memory_copy(s->tab_stop, tab_stop, sizeof(tab_stop));
@@ -2629,7 +2635,7 @@ static fn term_state_load(const struct term_state *s)
         alternate_head = s->alternate_head, alternate_rows = s->alternate_rows, history_lines = s->history_lines;
         charset_g0 = s->charset_g0, charset_g1 = s->charset_g1, charset_gl = s->charset_gl;
         escape_kind = s->escape_kind, csi_intermediate = s->csi_intermediate;
-        shown_row = s->shown_row, shown_column = s->shown_column, cursor_shape = s->cursor_shape;
+        shown_row = s->shown_row, shown_column = s->shown_column, shown_length_was = s->shown_length_was, cursor_shape = s->cursor_shape;
         shown = s->shown, shown_block = s->shown_block, shown_marks = s->shown_marks;
         cursor_saved = s->cursor_saved, cursor_primary = s->cursor_primary;
         memory_copy(tab_stop, s->tab_stop, sizeof(tab_stop));

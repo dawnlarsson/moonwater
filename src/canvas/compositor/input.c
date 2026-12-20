@@ -3065,14 +3065,12 @@ static int compositor_button_window(int under, unsigned int code, int alt)
         // The kit's windows' band, or the bar Canvas found empty in a window that draws no frame of its own (compositor_controls_grabs).
         band = !alt && code == COMPOSITOR_BTN_LEFT && !compositor.fullscreen[under] && !compositor_bare() &&
                ((!(compositor.asks[under] & WINDOW_NO_GRAB) &&
+                 !(compositor.table && (__atomic_load_n(&compositor.table->grab_ask[under], __ATOMIC_ACQUIRE) & WINDOW_GRAB_OWN)) &&
                  px >= compositor.x[under] && px < compositor.x[under] + (int)compositor.w[under] &&
-                 py >= compositor.y[under] && py < compositor.y[under] + COMPOSITOR_GRAB * compositor.scale / 100 &&
-                 // the window's own controls at its top left (a tab bar's tabs): theirs, not the grab's, whatever shape it last asked
-                 (unsigned int)(px - compositor.x[under]) >= (compositor.table ? __atomic_load_n(&compositor.table->grab_skip[under], __ATOMIC_ACQUIRE) : 0u)) ||
+                 py >= compositor.y[under] && py < compositor.y[under] + COMPOSITOR_GRAB * compositor.scale / 100) ||
                 compositor_controls_grabs(under, px, py));
-        // The close button drawn over a fullscreen window closes it as the minimise beside it puts it away (compositor_minimize_press):
-        // only the grab is none there.
-        if ((band || (!alt && code == COMPOSITOR_BTN_LEFT && compositor.fullscreen[under])) && compositor_on_button(under, px, py, compositor_close_box))
+        // The close button drawn over a window closes it (even when fullscreen or the window owns its top band).
+        if (!alt && code == COMPOSITOR_BTN_LEFT && !compositor_bare() && compositor_on_button(under, px, py, compositor_close_box))
                 return compositor.press = COMPOSITOR_NONE, compositor_close(under), 1;
         asked = compositor_asked_shape(under);
         if (!alt && !(band && asked >= -1 && asked <= (int)WINDOW_POINTER_ARROW))

@@ -2073,6 +2073,9 @@ static void compositor_place_apply(int row, const struct window_place *place, co
 }
 
 static void compositor_drag_begin_from(int under, int press_x, int press_y);
+static int compositor_grab_begin_client(int row, unsigned int edges, int is_move, int cancel);
+static void compositor_pointer_leave(int row);
+static void compositor_grab_settle(void);
 
 static void compositor_first_put(int row, int x, int y)
 {
@@ -2095,6 +2098,21 @@ static void compositor_first_put(int row, int x, int y)
                 compositor_place(row, hx, hy);
                 if ((compositor.button_down & 1u) && compositor.drag < 0 && compositor.resize < 0)
                 {
+                        int from = compositor.button_row[0];
+
+                        if (compositor.layer[row] != WINDOW_LAYER_BACKGROUND && compositor.spaces.ready && !compositor.row_space[row])
+                                compositor_space_assign_new(row, 1);
+                        if (from >= 0 && from != row)
+                        {
+                                compositor_post(from, WINDOW_EVENT_BUTTON,
+                                                compositor_modifiers() & (WINDOW_KEY_SHIFT | WINDOW_KEY_CONTROL | WINDOW_KEY_ALT | WINDOW_KEY_SUPER),
+                                                COMPOSITOR_BTN_LEFT, 0);
+                                compositor_pointer_leave(from);
+                                if (compositor.hover == from)
+                                        compositor.hover = COMPOSITOR_NONE;
+                                compositor.button_row[0] = COMPOSITOR_NONE;
+                                compositor_grab_settle();
+                        }
                         compositor_raise(row), compositor_focus(row);
                         compositor_drag_begin_from(row, compositor.pointer_x, compositor.pointer_y);
                         compositor.drag_moved = 1, compositor_preview(row);
@@ -2326,6 +2344,7 @@ static void compositor_take_first(int row, unsigned int width, unsigned int heig
         compositor.arranged[row] = COMPOSITOR_FLOATING, compositor.fullscreen[row] = 0, compositor.edges[row] = 0;
         compositor.row_space[row] = compositor.row_space_prev[row] = 0;
         compositor.lifted[row] = table->lift[row], compositor.moved[row] = table->moved[row];
+        compositor.grab_seen[row] = __atomic_load_n(&table->grab_ask[row], __ATOMIC_ACQUIRE) >> 4;
         compositor.glassy[row] = table->glass[row] & WINDOW_GLASS;
         compositor.asks[row] = table->glass[row] & (WINDOW_NO_CLOSE | WINDOW_DISMISS | WINDOW_NO_TAB | WINDOW_NO_GRAB | WINDOW_NO_KEYS | WINDOW_KEYBOARD | WINDOW_RESIDENT);
         if ((compositor.asks[row] & (WINDOW_NO_KEYS | WINDOW_KEYBOARD)) && !compositor_osk_is(row))
@@ -2453,8 +2472,9 @@ static void compositor_take(int row)
         }
         compositor_identity_take(row);
         compositor_close_request(row);
-        // The client's lift and move counts are read once each: the compare and the copy are the same value.
+        // The client's lift, move and grab counts are read once each: the compare and the copy are the same value.
         unsigned int lift = table->lift[row], moved = __atomic_load_n(&table->moved[row], __ATOMIC_ACQUIRE);
+        unsigned int grab_ask = __atomic_load_n(&table->grab_ask[row], __ATOMIC_ACQUIRE);
 
         if (compositor.showing[row] && lift != compositor.lifted[row])
         {
@@ -2470,6 +2490,17 @@ static void compositor_take(int row)
         }
         if (compositor.showing[row] && moved != compositor.moved[row])
                 compositor.moved[row] = moved, compositor_move(row);
+        if (compositor.showing[row] && (grab_ask >> 4) != compositor.grab_seen[row])
+        {
+                compositor.grab_seen[row] = grab_ask >> 4;
+                if (!compositor.fullscreen[row] && !compositor_bare())
+                {
+                        if (grab_ask & WINDOW_GRAB_MOVE)
+                                (void)compositor_grab_begin_client(row, 0, 1, 0);
+                        else if ((grab_ask & WINDOW_GRAB_MAXIMIZE) && compositor.focus == row)
+                                compositor_filling(row) ? compositor_float(row) : compositor_arrange(row, COMPOSITOR_MAXIMIZED);
+                }
+        }
         if (frame == compositor.seen[row])
                 return;
         compositor_frametrace_note('T', row, clock_monotonic_nanoseconds());
@@ -2588,7 +2619,7 @@ static void compositor_grab_settle(void)
         int held = COMPOSITOR_NONE;
 
         for (unsigned int i = 0; i < 8; i++)
-                if (compositor.button_down >> i & 1)
+                if ((compositor.button_down >> i & 1) && compositor.button_row[i] >= 0)
                 {
                         if (compositor.button_row[i] == compositor.grab)
                                 return;
@@ -2657,7 +2688,7 @@ static void compositor_leave(int row)
                 if (compositor.focus >= 0 && compositor.focus != row)
                         compositor_reveal(compositor.focus);
         }
-        compositor.showing[row] = compositor.seen[row] = compositor.state[row] = 0;
+        compositor.showing[row] = compositor.seen[row] = compositor.state[row] = compositor.grab_seen[row] = 0;
         compositor_close_count(row, 0);
         compositor.close_at[row] = 0;
         compositor.landing[row] = compositor.glide[row] = compositor.asking[row] = compositor.asks[row] = 0;

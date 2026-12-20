@@ -1049,6 +1049,27 @@ static int compositor_glass_room(int row)
         return 1;
 }
 
+static void compositor_glass_frame_restore(struct compositor_frame *f, int row)
+{
+        if (f->glass_over)
+        {
+                f->pixels = f->glass_over;
+                f->pitch = f->glass_over_pitch;
+        }
+        else
+        {
+                unsigned long picture_pitch = (unsigned long)compositor_stride();
+                const unsigned int *picture = compositor_lent_pixels(row, &picture_pitch);
+
+                if (!picture)
+                        picture = compositor_pixels(row), picture_pitch = (unsigned long)compositor_stride();
+                f->pixels = picture;
+                f->pitch = picture_pitch;
+        }
+        f->glass_under = f->glass_over = null;
+        f->glass_over_pitch = 0;
+}
+
 static void compositor_glass_pass(struct compositor_frame *frames, const unsigned int *rows, unsigned int count)
 {
         int shift = COMPOSITOR_GLASS_LEVELS, spread = COMPOSITOR_GLASS_SPREAD, block = COMPOSITOR_GLASS_BLOCK;
@@ -1073,6 +1094,7 @@ static void compositor_glass_pass(struct compositor_frame *frames, const unsigne
                         if (!compositor_glass_room(row))
                         {
                                 compositor_glass_drop(row);
+                                compositor_glass_frame_restore(&frames[at], row);
                                 continue;
                         }
                         memory_copy(made, place, sizeof(place));
@@ -1118,6 +1140,7 @@ static void compositor_glass_pass(struct compositor_frame *frames, const unsigne
                                         if (!compositor_frost(frames, at, bx0, by0, bx1 - bx0, by1 - by0, into, (unsigned long)blocks[2]))
                                         {
                                                 compositor_glass_drop(row);
+                                                compositor_glass_frame_restore(&frames[at], row);
                                                 continue;
                                         }
                                         for (int by = by0; by < by1; by++)
@@ -1143,6 +1166,7 @@ static void compositor_glass_pass(struct compositor_frame *frames, const unsigne
                                         if (!compositor_glass_ground_make(row, shown))
                                         {
                                                 compositor_glass_drop(row);
+                                                compositor_glass_frame_restore(&frames[at], row);
                                                 continue;
                                         }
                                 }

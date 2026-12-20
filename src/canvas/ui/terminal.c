@@ -168,7 +168,12 @@ static void terminal_tab_save(int idx)
 /* Another tab's state loaded for a moment (its pane drawn, an event under the pointer over it): terminal_tab_home puts it back and
    loads the front tab's again. */
 static void terminal_tab_visit(int tid) { terminal_tab_save(terminal_tabs.active), terminal_slot_load(&terminal_tabs.slot[tid]); }
-static void terminal_tab_home(int tid) { terminal_tab_save(tid), terminal_slot_load(&terminal_tabs.slot[terminal_tabs.active]); }
+static void terminal_tab_home(int tid)
+{
+        terminal_tab_save(tid);
+        if (terminal_tabs.active >= 0 && terminal_tabs.active < terminal_tabs.count)
+                terminal_slot_load(&terminal_tabs.slot[terminal_tabs.active]);
+}
 
 // The pointer and the selection let go, as another tab comes to the front: a selection is the front tab's alone.
 static void terminal_front_reset(void)
@@ -277,7 +282,11 @@ static bipolar terminal_slot_close(struct terminal_tab_slot address_to t, b32 ha
         if ((bipolar)t->master >= 0)
                 system_close((bipolar)t->master);
         if (t->state.window)
+        {
+                if (window == t->state.window)
+                        window = null;
                 (void)system_call_2(syscall(munmap), (positive)t->state.window, (positive)t->state.window->mapping);
+        }
         term_state_free(&t->state);
         t->master = -1, t->state.window = null;
         return t->child;
@@ -308,7 +317,6 @@ static void terminal_tab_drop(int idx, b32 hand_over)
         if (terminal_tabs.count <= 1)
                 return (void)(terminal.gone = true);
         int front = terminal_tabs.active, next = idx == front ? ui_dock_ws_neighbour(&terminal_tabs.dock, idx) : front;
-        next = next > idx ? next - 1 : next;
         terminal_tab_save(terminal_tabs.active);
         terminal_left_add(terminal_slot_close(&terminal_tabs.slot[idx], hand_over));
         ui_dock_ws_remove_tab(&terminal_tabs.dock, idx, true);
@@ -322,7 +330,13 @@ static void terminal_tab_drop(int idx, b32 hand_over)
                 if (!csi->flag_room)
                         csi->joined = csi->inline_joined;
         }
-        if (idx != front)
+        if (next == idx)
+                next = idx > 0 ? idx - 1 : 0;
+        else if (next > idx)
+                next--;
+        if (next < 0 || next >= terminal_tabs.count)
+                next = 0;
+        if (idx != front && front >= 0)
         {
                 /* the front tab is still the one live (its slot may have moved down one): it stays, as it is */
                 terminal_tabs.active = next;
@@ -569,17 +583,34 @@ static unsigned int terminal_oldest(void)
         return window->head - filled;
 }
 
+static unsigned int terminal_live_end(void)
+{
+        if (!window)
+                return 0;
+        if (alternate)
+                return window->head;
+        unsigned int floor_end = window->head - ROWS + (row < ROWS ? row + 1 : ROWS);
+        unsigned int limit = window->head;
+
+        while (limit > floor_end && !*window_length(window, limit - 1))
+                limit--;
+        return limit;
+}
+
 static unsigned int terminal_top(unsigned int view, unsigned int address_to skip)
 {
-        unsigned int oldest = terminal_oldest(), at = window->head - 1, count = 0;
+        unsigned int oldest = terminal_oldest(), limit = terminal_live_end(), at, count = 0;
 
         address_to skip = 0;
+        if (limit <= oldest)
+                return oldest;
         if (view != TERMINAL_LIVE)
         {
-                at = view < oldest ? oldest : view > window->head - 1 ? window->head - 1 : view;
+                at = view < oldest ? oldest : view > limit - 1 ? limit - 1 : view;
                 address_to skip = min(terminal.view_skip, terminal_line_rows(at) - 1);
                 return at;
         }
+        at = limit - 1;
         while (count < ROWS && at > oldest)
         {
                 count += terminal_line_rows(at);
@@ -634,25 +665,27 @@ static unsigned int terminal_sum_to(unsigned int at)
 
 static b32 terminal_extent(unsigned int address_to first, unsigned int address_to shown, unsigned int address_to total)
 {
-        unsigned int oldest = terminal_oldest(), head = window->head, skip, top;
+        unsigned int oldest = terminal_oldest(), limit = terminal_live_end(), skip, top;
 
         address_to shown = ROWS, address_to total = 0, address_to first = 0;
-        if (head == oldest)
+        if (limit <= oldest)
                 return false;
         top = terminal_top(terminal.view, &skip);
         if (terminal_sums_sync())
         {
                 unsigned int from = terminal_sums[oldest % TERMINAL_SUMS];
-                address_to total = terminal_sum_to(head) - from;
+                address_to total = max(terminal_sum_to(limit) - from, ROWS);
                 address_to first = terminal_sum_to(top) - from + skip;
                 return address_to total > ROWS;
         }
-        for (unsigned int at = oldest; at != head; at++)
+        for (unsigned int at = oldest; at < limit; at++)
         {
                 if (at == top)
                         address_to first = address_to total + skip;
                 address_to total += terminal_line_rows(at);
         }
+        if (address_to total < ROWS)
+                address_to total = ROWS;
         return address_to total > ROWS;
 }
 
@@ -706,7 +739,7 @@ static b32 terminal_view_live(void)
 static b32 terminal_view_put(unsigned int above)
 {
         unsigned int was = terminal.view, was_skip = terminal.view_skip;
-        unsigned int at = terminal_oldest(), run = 0, live_skip, skip = 0;
+        unsigned int at = terminal_oldest(), limit = terminal_live_end(), run = 0, live_skip, skip = 0;
         unsigned int live = terminal_top(TERMINAL_LIVE, &live_skip);
         b32 found = false;
 
@@ -733,7 +766,7 @@ static b32 terminal_view_put(unsigned int above)
                         at = screen, run = cached;
         }
         if (!found)
-                for (; at != window->head; at++)
+                for (; at < limit; at++)
                 {
                         unsigned int past = run + terminal_line_rows(at);
                         if (above < past)
@@ -783,6 +816,13 @@ static void terminal_view_clamp(void)
 }
 
 static int terminal_scale(void) { return terminal.ui.scale > 0 ? terminal.ui.scale : 100; }
+
+static void terminal_scratch_fit(void)
+{
+        terminal.ui.scale = terminal_scale();
+        if (terminal.width > 0)
+                ui_scratch_fit(&terminal.ui, terminal.width);
+}
 static int terminal_at_x(void) { return ui_kit.pointer_x - (int)terminal.pad; }
 static int terminal_at_y(void) { return ui_kit.pointer_y - (int)terminal.pad_y; }
 static unsigned int terminal_wheel_lines(void) { return ui_kit.wheel_lines ? ui_kit.wheel_lines : TERMINAL_WHEEL_LINES; }
@@ -1481,17 +1521,10 @@ static unsigned long terminal_tabs_key(void)
 
 /* The tab bar: no ground of its own. Row 0's ground is put down under it again (it may hold the last draw's tabs, or the stretch's
    picture), and the tabs go over it in the ink the cells there would be read in. */
-/* the tabs and the add buttons are the window's: the compositor's grab band at the top leaves them to it (grab_skip) */
+/* the tabs and the add buttons are the window's: claim the top grab band when tabs are shown */
 static void terminal_grab_skip(void)
 {
-        if (terminal.own.table)
-        {
-                struct ui measure = terminal_kit(null);
-                struct ui_dock_ws_ops reach_ops = terminal_dock_ops();
-                int reach = ui_dock_ws_reach(&measure, &terminal_tabs.dock, &reach_ops, (int)terminal.width, (int)terminal.height);
-
-                __atomic_store_n(&terminal.own.table->grab_skip[terminal.own.row], (unsigned int)(reach > 0 ? reach : 0), __ATOMIC_RELEASE);
-        }
+        windows_grab_own(&terminal.own, !terminal.reading && terminal_tabs.count > 0);
 }
 
 static void terminal_tabs_paint(unsigned int address_to whole, const struct window_cell address_to frame)
@@ -1500,11 +1533,13 @@ static void terminal_tabs_paint(unsigned int address_to whole, const struct wind
 
         unsigned int tbh = terminal_tab_bar_h(), grid_end = terminal.pad + COLUMNS * terminal.cell_w;
         unsigned int paper;
-        struct ui kit = terminal_kit(whole);
+        struct ui kit;
         struct ui_dock_ws_ops ops = terminal_dock_ops();
 
         if (!tbh)
                 return;
+        terminal_scratch_fit();
+        kit = terminal_kit(whole);
         terminal_fill(whole, 0, 0, terminal.pad, tbh, terminal_ground(frame, 0, 0), false);
         for (unsigned int column = 0; column < COLUMNS; column++)
                 terminal_fill(whole, (int)(terminal.pad + column * terminal.cell_w), 0, terminal.cell_w, tbh, terminal_ground(frame, 0, column), false);
@@ -1844,6 +1879,7 @@ static void terminal_panes_draw(unsigned int address_to whole, int slot)
 
         terminal.ui.width = (int)terminal.width, terminal.ui.height = (int)terminal.height, terminal.ui.pitch = terminal.pitch;
         terminal.ui.top = 0, terminal.ui.bottom = (int)terminal.height;
+        terminal_scratch_fit();
         kit = terminal_kit(whole);
         terminal.rec_whole = whole, terminal.rec_grid = null;
         terminal_fill(whole, 0, 0, terminal.width, terminal.height, paper, false); // the cells' own ground: on glass, clear
@@ -2131,6 +2167,7 @@ static void terminal_open(unsigned int wide, unsigned int high, unsigned int lef
                 address_to columns = min(cells[0], terminal_columns(display_w)), address_to rows = min(cells[1], terminal_rows(display_h));
         pixels_w = terminal_pixels(address_to columns, address_to rows, &pixels_h);
         terminal.width = min(pixels_w, display_w), terminal.height = min(pixels_h, display_h);
+        terminal_scratch_fit();
         table->x[terminal.own.row] = display_x + (cells[0] && cells[1] ? ((int)display_w - (int)terminal.width) / 2 : (int)(display_w * left / 100));
         table->y[terminal.own.row] = display_y + (cells[0] && cells[1] ? ((int)display_h - (int)terminal.height) / 2 : (int)(display_h * top / 100));
         if (!terminal.reading)
@@ -2196,6 +2233,7 @@ static void terminal_configure(b32 master, unsigned int width, unsigned int heig
         if (!terminal.reading && ui_dock_ws_split(&terminal_tabs.dock))
         {
                 terminal.width = min(width, table->output_width), terminal.height = min(height, table->output_height);
+                terminal_scratch_fit();
                 terminal_tabs_regrid_split();
                 terminal.valid[0] = terminal.valid[1] = 0, terminal.dirty = true;
                 return;
@@ -2209,6 +2247,7 @@ static void terminal_configure(b32 master, unsigned int width, unsigned int heig
                                                 ? (pixels_h - rows * terminal.cell_h - 2 * terminal.margin - tbh) / 2 : 0);
         if (pixels_w == terminal.width && pixels_h == terminal.height && columns == window->columns && rows == window->rows)
         {
+                terminal_scratch_fit();
                 terminal_tabs_regrid(columns, rows);
                 return;
         }
@@ -2218,6 +2257,7 @@ static void terminal_configure(b32 master, unsigned int width, unsigned int heig
         terminal_view_clamp();
         terminal_frames();
         terminal.width = pixels_w, terminal.height = pixels_h;
+        terminal_scratch_fit();
         terminal_tabs_regrid(columns, rows);
 }
 
@@ -2270,6 +2310,7 @@ static void terminal_text_set(b32 master, unsigned int size)
         terminal.cell_w = term_cell_w = (unsigned int)terminal.grid.cell_width;
         terminal.cell_h = term_cell_h = (unsigned int)terminal.grid.cell_height;
         terminal_margins();
+        terminal_scratch_fit();
         terminal.valid[0] = terminal.valid[1] = 0;
         terminal_configure(master, terminal.width, terminal.height);
 }
@@ -2646,8 +2687,7 @@ static void terminal_overlay(unsigned int address_to whole, int slot)
         struct ui kit;
         struct ui_select address_to s = terminal_sel();
 
-        terminal.ui.scale = terminal_scale();
-        ui_scratch_fit(&terminal.ui, terminal.width);
+        terminal_scratch_fit();
         kit = terminal_kit(terminal_grid(whole));
         kit.width = (int)terminal.width - (int)terminal.pad, kit.height = kit.bottom = (int)terminal.height - (int)terminal.pad_y;
         s->over_top = s->over_bottom = 0;

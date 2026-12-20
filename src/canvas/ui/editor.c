@@ -251,6 +251,8 @@ static fn editor_tab_release(struct editor_tab address_to tab, b32 close_view)
         {
                 if (tab->shell)
                 {
+                        if (tab->shell->state.window && window == tab->shell->state.window)
+                                window = null;
                         bipolar child = terminal_slot_close(tab->shell, false);
                         if (child > 0)
                                 editor_reap_add(child);
@@ -679,10 +681,14 @@ static fn editor_close_tab_at(int at)
 {
         if (at < 0 || at >= editor.count)
                 return;
+        for (int k = at + 1; k < editor.count; k++)
+                if (editor.tabs[k].kind == UI_DOCK_TAB_EDITOR)
+                        ui_field_focus(&editor.tabs[k].view, false), editor.tabs[k].view.hold.focused = null;
         ui_dock_ws_remove_tab(&editor.dock, at, true);
         editor_tab_release(&editor.tabs[at], true);
         editor.count--;
         memory_copy(&editor.tabs[at], &editor.tabs[at + 1], (positive)(editor.count - at) * sizeof(editor.tabs[0]));
+        memory_zero(&editor.tabs[editor.count], sizeof(editor.tabs[0]));
         if (editor.tab > at)
                 editor.tab--;
         if (editor.tab >= editor.count)
@@ -1805,19 +1811,9 @@ static struct ui_dock_ws_ops editor_dock_ops(void)
         };
 }
 
-static fn editor_grab_skip(struct ui address_to ui)
+static fn editor_grab_skip(void)
 {
-        if (!editor.own.table)
-                return;
-        int reach = 0;
-        if (editor.count > 0 && editor.text_box.y == 0)
-        {
-                struct ui_dock_ws_ops ops = editor_dock_ops();
-                reach = ui_dock_ws_reach(ui, &editor.dock, &ops, editor.text_box.w, editor.text_box.h);
-                if (reach > 0)
-                        reach += editor.text_box.x;
-        }
-        __atomic_store_n(&editor.own.table->grab_skip[editor.own.row], (unsigned int)(reach > 0 ? reach : 0), __ATOMIC_RELEASE);
+        windows_grab_own(&editor.own, editor.count > 0 && editor.text_box.y == 0);
 }
 
 static fn editor_dock_draw(struct ui address_to ui)
@@ -1833,7 +1829,7 @@ static fn editor_draw(unsigned int address_to pixels)
 
         ui_begin(ui, pixels, editor.own.stride, editor.width, editor.height);
         editor_layout();
-        editor_grab_skip(ui);
+        editor_grab_skip();
         if (editor.find.mode != UI_FINDBAR_CLOSED)
         {
                 const char address_to hints[6] = {"", WORDS(editor_find_hint), WORDS(editor_find_replace_hint),
@@ -2205,7 +2201,7 @@ static int editor_start(void)
 
         windows_output(table, 0, &screen_x, &screen_y, &screen_w, &screen_h);
         __atomic_store_n(&table->pinch_wanted[editor.own.row], 1u, __ATOMIC_RELEASE);
-        __atomic_store_n(&table->grab_skip[editor.own.row], 0u, __ATOMIC_RELEASE);
+        windows_grab_own(&editor.own, 0);
         editor.width = screen_w * 3 / 5, editor.height = screen_h * 3 / 4;
         ui_free(table, editor.own.row, editor.width, editor.height, 0);
         ui_scratch_fit(&editor.ui, (unsigned int)screen_w);

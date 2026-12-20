@@ -436,7 +436,7 @@ struct windows
         unsigned int buffer_index[WINDOWS], frame[WINDOWS], shown[WINDOWS];
         int damage_x[WINDOWS], damage_y[WINDOWS], damage_width[WINDOWS], damage_height[WINDOWS];
         char title[WINDOWS][WINDOWS_TITLE];
-        unsigned int glass[WINDOWS], pointer_shape[WINDOWS], grab_skip[WINDOWS], asked[WINDOWS], ground[WINDOWS], window_scale[WINDOWS];
+        unsigned int glass[WINDOWS], pointer_shape[WINDOWS], grab_ask[WINDOWS], asked[WINDOWS], ground[WINDOWS], window_scale[WINDOWS];
         unsigned int lift[WINDOWS], field[WINDOWS], body_state[WINDOWS];
         int body_raw[WINDOWS], body_drawn[WINDOWS], body_speed[WINDOWS];
         unsigned int osk_setting, osk_shown, osk_input, osk_physical, osk_start, osk_layout, osk_purpose, osk_caret, osk_pin;
@@ -593,7 +593,10 @@ enum
         WINDOWS_MODALITY_NONE = 0u, WINDOWS_MODALITY_KEYS = 1u, WINDOWS_MODALITY_POINTER = 2u, WINDOWS_MODALITY_TOUCH = 3u
 };
 
-#define WINDOWS_ABI 19u
+#define WINDOWS_ABI 20u
+#define WINDOW_GRAB_OWN      1u
+#define WINDOW_GRAB_MOVE     2u
+#define WINDOW_GRAB_MAXIMIZE 4u
 #define WINDOWS_CLIP_NO 0x80000000u
 #define WINDOWS_CLIP_MOST (64ul << 20)
 #define WINDOWS_CLIP_DOOR "/run/moonwater/clip"
@@ -2539,7 +2542,7 @@ static void windows_reset_row_with_list(struct windows *table, unsigned int row,
         windows_identity_clear(table, row);
         table->event_tail[row] = __atomic_load_n(&table->event_head[row], __ATOMIC_ACQUIRE);
         __atomic_store_n(&table->osk_tail[row], __atomic_load_n(&table->osk_head[row], __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
-        Z(close_asks[row]); Z(close_target[row]); Z(close_target_serial[row]); Z(window_scale[row]); Z(field[row]); Z(pointer_shape[row]); Z(grab_skip[row]);
+        Z(close_asks[row]); Z(close_target[row]); Z(close_target_serial[row]); Z(window_scale[row]); Z(field[row]); Z(pointer_shape[row]); Z(grab_ask[row]);
         Z(lift[row]); Z(page[row]); Z(hover_off[row]); Z(pinch_wanted[row]);
         Z(spoiled_height[row][0]); Z(spoiled_height[row][1]); Z(moved[row]); Z(clip_watch[row]);
         Z(drop_ok[row]); Z(shown[row]); Z(frame[row]);
@@ -3449,6 +3452,27 @@ static void windows_knock(const struct window_row *own)
 static void windows_knock_bump(const struct window_row *own, unsigned int *serial)
 {
         __atomic_add_fetch(serial, 1, __ATOMIC_RELEASE);
+        windows_knock(own);
+}
+
+static inline void windows_grab_own(const struct window_row *own, int on)
+{
+        if (!own || !own->table)
+                return;
+        unsigned int cur = __atomic_load_n(&own->table->grab_ask[own->row], __ATOMIC_ACQUIRE);
+        unsigned int next = on ? (cur | WINDOW_GRAB_OWN) : (cur & ~WINDOW_GRAB_OWN);
+        if (next != cur)
+                __atomic_store_n(&own->table->grab_ask[own->row], next, __ATOMIC_RELEASE);
+}
+
+static inline void windows_grab_ask(const struct window_row *own, unsigned int action)
+{
+        if (!own || !own->table)
+                return;
+        unsigned int cur = __atomic_load_n(&own->table->grab_ask[own->row], __ATOMIC_ACQUIRE);
+        unsigned int serial = ((cur >> 4) + 1u) << 4;
+        unsigned int next = serial | (cur & WINDOW_GRAB_OWN) | (action & (WINDOW_GRAB_MOVE | WINDOW_GRAB_MAXIMIZE));
+        __atomic_store_n(&own->table->grab_ask[own->row], next, __ATOMIC_RELEASE);
         windows_knock(own);
 }
 
