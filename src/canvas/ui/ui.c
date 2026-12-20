@@ -6561,9 +6561,12 @@ static b32 ui_spring_at(struct ui_spring address_to s)
         {
                 b64 a = s->amplitude[k], b = ui_qmul(UI_SPRING_UB, a) + (s->speed[k] ? ui_qdiv(ui_paced(s->pace ? ui_qdiv(s->speed[k], s->pace) : s->speed[k]), UI_SPRING_FREQ) : 0);
                 b64 f = ui_qmul(j, ui_qmul(a, cosine) + ui_qmul(b, sine));
+                b64 env = ui_qmul(j, (a < 0 ? -a : a) + (b < 0 ? -b : b));
                 b64 rest = k ? UI_REST_PX : UI_REST_SCALE;
-                s->value[k] = f < rest && f > -rest ? 0 : f;
-                live |= s->value[k] != 0;
+                if (env < rest)
+                        s->value[k] = 0;
+                else
+                        s->value[k] = f, live = 1;
         }
         s->live = live;
         return live;
@@ -7993,19 +7996,14 @@ static unsigned int ui_kit_focus_ink(const struct ui address_to ui)
         return ui_contrast_mix2(ink, ground, lit, toward, 300);
 }
 
-// The focus ring: four bars of the ring's width along the box's edges, square. Drawn as fills, which every path draws alike: a ring
-// recorded for the card is a box with a hole (ui_scene_box's mod 8), and the card's pass painted the hole, so the control inside showed black.
+// The focus ring: a ring of the focus width along the box's edges, following its corner radii.
 static fn ui_kit_focus_ring(struct ui address_to ui, const struct ui_box address_to box)
 {
         b32 t = ui_q8(ui, UI_FOCUS_WIDTH);
         unsigned int ink = ui_kit_focus_ink(ui);
-        struct ui_box bar;
         if (box->x1 - box->x0 <= 2 * t || box->y1 - box->y0 <= 2 * t)
                 return;
-        bar = (struct ui_box){box->x0, box->y0, box->x1, box->y0 + t, 0, 0}, ui_kit_fill(ui, &bar, ink, null);
-        bar = (struct ui_box){box->x0, box->y1 - t, box->x1, box->y1, 0, 0}, ui_kit_fill(ui, &bar, ink, null);
-        bar = (struct ui_box){box->x0, box->y0 + t, box->x0 + t, box->y1 - t, 0, 0}, ui_kit_fill(ui, &bar, ink, null);
-        bar = (struct ui_box){box->x1 - t, box->y0 + t, box->x1, box->y1 - t, 0, 0}, ui_kit_fill(ui, &bar, ink, null);
+        ui_kit_ring(ui, box, t, ink);
 }
 
 // A face grown by the focus ring's gap and width on every side, its corners with it: the box an outset ring is drawn on.
@@ -8289,7 +8287,7 @@ static fn ui_button_targets(struct ui_control address_to c)
         }
         if (c->disabled)
         {
-                fill = ui_mix(ui_role(UI_ON_SURFACE), 8, 0);
+                fill = c->variant == UI_BUTTON_TEXT || c->variant == UI_BUTTON_OUTLINED ? 0 : ui_mix(ui_role(UI_ON_SURFACE), 8, 0);
                 ink = ui_mix(ui_role(UI_ON_SURFACE), 38, 0);
         }
         ui_kit_colour_to(&c->fill, fill, 200, &ui_ease);
@@ -8338,6 +8336,12 @@ static fn ui_button_draw(struct ui address_to ui, struct ui_control address_to c
         if (tile)
                 ui_kit_fill(ui, &face, ui->glass ? ui_well(ui, UI_SURFACE_HIGHEST, 16) : ui_role(UI_SURFACE_HIGHEST) | 0xff000000u, null);
         ui_kit_fill(ui, &face, fill, null);
+        if (c->variant == UI_BUTTON_OUTLINED)
+        {
+                unsigned int border = c->disabled ? ui_mix(ui_role(UI_OUTLINE), 38, 0)
+                                                  : c->failed ? ui_role(UI_ERROR) : ui_role(UI_OUTLINE);
+                ui_kit_ring(ui, &face, ui_stroke(ui), border);
+        }
         ui_kit_layer_fill(ui, &face, ink, layer);
         // The keys on it: the focus ring, a gap out from the pill, whatever its variant, while the hand is on the keys (a click leaves none).
         if (c->focused && !c->disabled && ui_kit_ringed())
@@ -8436,10 +8440,11 @@ static fn ui_toggle_draw(struct ui address_to ui, struct ui_control address_to c
         struct ui_box fill, rest, clip;
         unsigned int label;
         int width, baseline, x;
-        ui_kit_colour_to(&c->label_ink, c->on ? ui_role(UI_ON_SURFACE) : c->hover && !c->disabled ? ui_role(UI_PRIMARY)
-                                                                                      : ui_mix(ui_role(UI_ON_SURFACE), 50, 0), 200, &ui_ease);
-        ui_kit_number_to(&c->stroke, c->on || (c->hover && !c->disabled) ? 64 * UI_ONE : 0, 200, &ui_ease);
-        ui_kit_number_to(&c->scale, c->down ? UI_Q2(110) : c->hover ? UI_Q2(105) : UI_ONE, 150, &ui_ease);
+        ui_kit_colour_to(&c->label_ink, c->disabled ? ui_mix(ui_role(UI_ON_SURFACE), 38, 0)
+                                                    : c->on ? ui_role(UI_ON_SURFACE) : c->hover ? ui_role(UI_PRIMARY)
+                                                            : ui_mix(ui_role(UI_ON_SURFACE), 50, 0), 200, &ui_ease);
+        ui_kit_number_to(&c->stroke, !c->disabled && (c->on || c->hover) ? 64 * UI_ONE : 0, 200, &ui_ease);
+        ui_kit_number_to(&c->scale, c->disabled ? UI_ONE : c->down ? UI_Q2(110) : c->hover ? UI_Q2(105) : UI_ONE, 150, &ui_ease);
         // A switch's state layer over its row, as a list row's (ui_list_row_draw): the ink at .06 hovered, .10 pressed, .2s.
         if (c->kind == UI_SWITCH)
                 ui_kit_layer_to(c, c->disabled);
@@ -8503,7 +8508,7 @@ static fn ui_toggle_draw(struct ui address_to ui, struct ui_control address_to c
                 x = middle / 256 - width / 2;
         }
         baseline = ui_kit_baseline(ui, (oy + ty) / 256 - ui_dev(ui, 12), UI_BODY_LARGE);
-        ui_kit_text_in(ui, x, baseline, (string_address)c->label, UI_BODY_LARGE, c->disabled ? ui_mix(label, 38, 0) : label,
+        ui_kit_text_in(ui, x, baseline, (string_address)c->label, UI_BODY_LARGE, label,
                        (unsigned int)(ui_kit_tween(&c->stroke) >> UI_Q), ui_rtl() && c->w > 64 ? ui_dev(ui, c->x + 64) : 0,
                        !ui_rtl() && c->w > 64 ? ui_dev(ui, c->x + c->w - 64) : ui->width);
         {
@@ -8735,9 +8740,14 @@ static fn ui_slider_draw(struct ui address_to ui, struct ui_control address_to c
                         k = ui_qmul(k, keep);
                 if (dt % 16666667)
                         k = ui_qmul(k, UI_ONE - ui_qmul(UI_Q2(30), ui_progress(dt % 16666667, 16666667)));
-                c->bend += ui_qmul(c->bend_target - c->bend, UI_ONE - k);
+                b64 diff = c->bend_target - c->bend;
+                c->bend += ui_qmul(diff, UI_ONE - k);
+                diff = c->bend_target - c->bend;
+                if (diff < UI_REST_SCALE && diff > -UI_REST_SCALE)
+                        c->bend = c->bend_target;
+                else
+                        ui_kit.busy = 1;
                 squish = c->bend > 3221225 && !ui_kit.motion ? c->bend : 0; // > 0.003
-                ui_kit.busy = 1;
         }
         else if (c->held_squish.live)
         {
@@ -8767,7 +8777,7 @@ static fn ui_slider_draw(struct ui address_to ui, struct ui_control address_to c
         if (ratio > 0)
                 ui_slider_fill(ui, c, fill, fill_ink, null, sum);
         // The ghost: hovered and not dragged, from the value to where a press would land, in the accent at 40%.
-        if (c->hover && !c->down && c->hover_x >= 0)
+        if (c->hover && !c->down && !c->disabled && c->hover_x >= 0)
         {
                 // Where a press under the hand would land (ui_slider_of, the step it takes), and the thumb there: the ghost runs to it.
                 b64 land = ui_slider_ratio(c, ui_slider_of(ui, c, c->hover_x));
@@ -8812,28 +8822,31 @@ static fn ui_slider_draw(struct ui address_to ui, struct ui_control address_to c
                         if (!line && k == here && k != 0 && k != steps)
                                 continue;
                         dot = ui_box_transform(dot, sx, sy, ox, oy, tx, ty);
-                        ui_kit_fill_in(ui, dot, filled && !line ? ui_mix(0xffffffffu, 90, 0) : ui_mix(ui_role(UI_ON_SURFACE), 22, 0), null, sum);
+                        ui_kit_fill_in(ui, dot, filled && !line ? ui_mix(ui_role(UI_ON_PRIMARY), 90, 0) : ui_mix(ui_role(UI_ON_SURFACE), 22, 0), null, sum);
                 }
         }
         // The label and the value, which ride the squish too. A bare slider has neither: its row says them; a stood one has neither either, its strip says the volume.
         if (bare || vertical)
                 return;
-        ink = c->hover || c->down ? accent : ui_role(UI_ON_SURFACE);
-        baseline = ui_kit_baseline(ui, (ry + ui_q8(ui, 8) + ty) / 256, UI_BODY_LARGE);
         {
-                // The label is at the start of the control and the value at its end: reading from the right, the label is at its right edge.
-                b32 lx = origin + (b32)ui_qmul((ui_rtl() ? rx + rw - ui_kit_measure(ui, (string_address)c->label, UI_BODY_LARGE) * 256 : rx) - origin, UI_ONE + squish);
-                ui_kit_text(ui, (ox + tx + (b32)ui_qmul(lx - ox, sx)) / 256, baseline, (string_address)c->label, UI_BODY_LARGE, ink,
-                            c->hover || c->down ? 64 : 0);
-        }
-        {
-                int width;
-                b32 vx;
-                ui_slider_say(value, shown);
-                width = ui_kit_measure(ui, (string_address)shown, UI_BODY_LARGE);
-                vx = origin + (b32)ui_qmul((ui_rtl() ? rx : rx + rw - width * 256) - origin, UI_ONE + squish);
-                ui_kit_text(ui, (ox + tx + (b32)ui_qmul(vx - ox, sx)) / 256, baseline, (string_address)shown, UI_BODY_LARGE,
-                            c->hover || c->down ? accent : ui_role(UI_ON_SURFACE_VARIANT), c->hover || c->down ? 64 : 0);
+                b32 hot = !c->disabled && (c->hover || c->down);
+                ink = c->disabled ? ui_mix(ui_role(UI_ON_SURFACE), 38, 0) : hot ? accent : ui_role(UI_ON_SURFACE);
+                baseline = ui_kit_baseline(ui, (ry + ui_q8(ui, 8) + ty) / 256, UI_BODY_LARGE);
+                {
+                        // The label is at the start of the control and the value at its end: reading from the right, the label is at its right edge.
+                        b32 lx = origin + (b32)ui_qmul((ui_rtl() ? rx + rw - ui_kit_measure(ui, (string_address)c->label, UI_BODY_LARGE) * 256 : rx) - origin, UI_ONE + squish);
+                        ui_kit_text(ui, (ox + tx + (b32)ui_qmul(lx - ox, sx)) / 256, baseline, (string_address)c->label, UI_BODY_LARGE, ink,
+                                    hot ? 64 : 0);
+                }
+                {
+                        int width;
+                        b32 vx;
+                        ui_slider_say(value, shown);
+                        width = ui_kit_measure(ui, (string_address)shown, UI_BODY_LARGE);
+                        vx = origin + (b32)ui_qmul((ui_rtl() ? rx : rx + rw - width * 256) - origin, UI_ONE + squish);
+                        ui_kit_text(ui, (ox + tx + (b32)ui_qmul(vx - ox, sx)) / 256, baseline, (string_address)shown, UI_BODY_LARGE,
+                                    c->disabled ? ui_mix(ui_role(UI_ON_SURFACE_VARIANT), 38, 0) : hot ? accent : ui_role(UI_ON_SURFACE_VARIANT), hot ? 64 : 0);
+                }
         }
 }
 
@@ -8974,11 +8987,13 @@ static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
         anim = ui_items_anim_for(c);
         if (ax.vertical)
         {
+                if (chosen < 0 || chosen >= c->count)
+                        chosen = 0;
                 ui_vtabs_row(c, &ax.rx, &ax.rw);
                 ax.height = c->h;
                 ui_kit.reached = 1;
                 ui_kit.busy = 0;
-                ui_kit_number_to(&c->pip_y, ui_q(c->at * c->h), 350, &ui_ease);
+                ui_kit_number_to(&c->pip_y, ui_q(chosen * c->h), 350, &ui_ease);
                 ax.pip_pos = ui_q(c->y) + ui_kit_tween(&c->pip_y);
                 ax.pip_len = ui_q(c->h);
                 if (ui_kit.busy)
@@ -9019,7 +9034,7 @@ static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
                         b32 bx = ui_q8(ui, x), bw = ui_q8(ui, w), anchor = c->dom_origin > 0 ? bx : bx + bw;
                         b64 dom = ui_stretch_at(&anim->dom[c->item], &live);
                         struct ui_box face = ui_tab_axis_stretch(ui_box_of(ui, ui_q(x), ui_q(c->y), ui_q(w), ui_q(ax.height), ui_q(ax.height) / 2), false, dom, anchor);
-                        ui_kit_layer_to(c, 0);
+                        ui_kit_layer_to(c, c->disabled);
                         ui_kit_layer_fill(ui, &face, ui_kit_colour(&anim->ink[c->item]), ui_kit_layer(c));
                 }
                 {
@@ -9048,7 +9063,7 @@ static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
                                 continue;
                         face = ui_box_of(ui, ui_q(ix), ui_q(iy), ui_q(iw), ui_q(ih), 0);
                         face.y0 = a0, face.y1 = a0 + alen;
-                        target_ink = item == c->at && !c->disabled ? ui_role(UI_ON_SURFACE) : ui_role(UI_ON_SURFACE_VARIANT);
+                        target_ink = item == chosen && !c->disabled ? ui_role(UI_ON_SURFACE) : ui_role(UI_ON_SURFACE_VARIANT);
                 }
                 else
                 {
@@ -9068,7 +9083,7 @@ static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
                         b32 ry0 = (ax.vertical ? a0 : ui_q8(ui, iy)) - ui_q8(ui, 8);
                         if (ax.vertical)
                         {
-                                ui_kit_layer_to(c, 0);
+                                ui_kit_layer_to(c, c->disabled);
                                 ui_kit_lift_fill(ui, &face, ink, ui_kit_layer(c));
                         }
                         ui_kit_ripples_on(ui, c, rx0, ry0, &place, &face, ink, (ax.vertical || ax.seg) ? &ax.pill : null);
@@ -9076,9 +9091,10 @@ static fn ui_tabs_draw(struct ui address_to ui, struct ui_control address_to c)
                 if (ax.vertical)
                 {
                         b32 middle = anchor + (b32)ui_qmul(a0 + alen / 2 - anchor, dom);
+                        int low = ui_dev(ui, c->x + 12), high = low + ui_dev(ui, c->w > 24 ? c->w - 24 : 0);
                         ui_kit_start(ui, ui_rtl() ? ui_dev(ui, c->x + c->w - 12) : ui_dev(ui, c->x + 12),
                                      ui_kit_baseline(ui, middle / 256 - ui_dev(ui, 10), UI_LABEL_LARGE),
-                                     (string_address)c->items[item], item == c->at ? UI_LABEL_LARGE : UI_BODY_MEDIUM, ink, 0, 0, ui->width);
+                                     (string_address)c->items[item], item == chosen ? UI_LABEL_LARGE : UI_BODY_MEDIUM, ink, 0, low, high);
                         if (ui_kit.busy)
                                 ui_kit_reach(iy, iy + ih);
                         was_busy |= ui_kit.busy;
@@ -9193,12 +9209,14 @@ extern fn ui_tabs_fill(struct ui_control address_to c, int count, int at, const 
 // A tabs' marks (ui_tabs_draw, after the items):
 static fn ui_tabs_marks(struct ui address_to ui, struct ui_control address_to c, int height)
 {
+        b32 seg = ui_tabs_segmented(c);
         for (int item = 0; item < c->count && item < 32; item++)
                 if (c->marks & (1u << item))
                 {
                         int left = ui_dev(ui, ui_tab_left(ui, c, item)), wide = ui_dev(ui, ui_tab_width(ui, c, item));
-                        ui_kit_dot(ui, ui_mirror(left + wide - ui_px(ui, UI_DOT_IN), ui_px(ui, UI_DOT), left, wide), ui_px(ui, height) / 2 - ui_px(ui, UI_DOT / 2),
-                                   ui_role(UI_ON_SURFACE) | 0xff000000u);
+                        ui_kit_dot(ui, ui_mirror(left + wide - ui_px(ui, UI_DOT_IN), ui_px(ui, UI_DOT), left, wide),
+                                   ui_dev(ui, c->y) + ui_px(ui, height) / 2 - ui_px(ui, UI_DOT / 2),
+                                   ui_role(seg && item == c->at ? UI_ON_PRIMARY : UI_ON_SURFACE) | 0xff000000u);
                 }
 }
 
@@ -9433,7 +9451,7 @@ static fn ui_kit_focus_mark(struct ui address_to ui, const struct ui_control add
         int x = c->x, y = c->y, w = c->w, h = c->h;
         b32 pill = c->kind == UI_TABS && ui_tabs_segmented(c);
         struct ui_box face;
-        if ((c->kind == UI_TABS || c->kind == UI_RADIOS) && (c->at < 0 || c->at >= c->count || (c->kind == UI_TABS && c->variant == UI_TABS_VERTICAL)))
+        if ((c->kind == UI_TABS || c->kind == UI_RADIOS) && (c->at < 0 || c->at >= c->count))
                 return;
         if (c->kind == UI_TABS)
                 ui_tab_box(ui, c, c->at, &x, &y, &w, &h);
@@ -9602,7 +9620,7 @@ static struct ui_control address_to ui_tabs_press(struct ui address_to ui, struc
         c->hit_kind = (unsigned char)hit_kind;
         if (hit_kind == UI_TAB_HIT_ITEM)
         {
-                int rx, rw, h = c->variant ? 32 : 40;
+                int rx, rw, h = c->h > 0 ? c->h : (c->variant ? UI_TABS_H : 40);
                 struct ui_ripple address_to r;
                 ui_vtabs_row(c, &rx, &rw);
                 r = c->variant == UI_TABS_VERTICAL
@@ -10059,6 +10077,8 @@ static struct ui_control address_to ui_kit_pointer(struct ui address_to ui, stru
                         }
                         if (hovered)
                                 ui_kit_shape_note(ctl);
+                        else if (ctl->disabled && (ui_control_flags(ctl) & UI_CF_LIVE) && ui_control_hit(ui, ctl, x, y) >= 0)
+                                ui_kit_shape = WINDOW_POINTER_NOT_ALLOWED;
                         if (ctl->kind == UI_SLIDER)
                                 ctl->hover_x = hovered ? ui_slider_along(ui, ctl, x, y) : -1, ctl->pointer_x = x, ctl->pointer_y = y;
                 }
@@ -10757,13 +10777,13 @@ static b32 ui_scroll_frame(const struct ui address_to ui, struct ui_scroll addre
                 s->body.rest = ui_body_far(&s->body);
         moving = ui_body_step(&s->body, now);
         s->scroll = ui_body_px(&s->body);
-        if (moving && s->height > 0)
+        if (moving && s->body.state != BODY_TRACK && s->height > 0)
         {
                 int pad = ui_dev(ui, UI_ROW), top = s->y - pad;
                 ui_kit.busy = 1;
                 ui_kit_damage_add(top < 0 ? 0 : top, s->y + s->height + pad);
         }
-        return moving;
+        return moving && s->body.state != BODY_TRACK;
 }
 
 // The jump: the body is put at scroll (inside the region's ends) and whatever moved it stops. True when the drawn...
@@ -12892,6 +12912,8 @@ static fn ui_popmenu_size(struct ui address_to ui, struct ui_popmenu address_to 
         m->scroll.x = ui_mirror(root->w - bar, bar, 0, root->w), m->scroll.y = root->y, m->scroll.height = root->h;
         m->scroll.held = m->scroll.hover = 0;
         root->offset = place, ui_popmenu_to(m, ui_popmenu_top(m)); // the menu rests where it was: on the item its place before is in
+        m->scroll.content = root->extent;
+        ui_scroll_set(&m->scroll, root->offset);
 }
 
 // The item a point is in (the menu's own device pixels), or -1:
@@ -13106,12 +13128,20 @@ static int ui_popmenu_event(struct ui address_to ui, struct ui_popmenu address_t
                                 }
                         }
                         if (prefix >= 0)
+                        {
                                 m->hot = prefix;
+                                ui_popmenu_reveal(m);
+                        }
                 }
                 return UI_MENU_NOTHING;
         }
         if (event->type == WINDOW_EVENT_MOTION)
         {
+                if (x < -1000 || y < -1000)
+                {
+                        m->hot = -1, m->scroll.hover = 0;
+                        return UI_MENU_NOTHING;
+                }
                 int at = ui_popmenu_at(m, x, y);
                 if (m->press.down && (event->flags & WINDOW_KEY_TOUCH))
                         ui_press_move(ui, &m->press, x, y);
@@ -13132,6 +13162,8 @@ static int ui_popmenu_event(struct ui address_to ui, struct ui_popmenu address_t
                         m->tree.node[0].offset = at < 0 ? 0 : at > most ? most : at;
                         ui_tree_run(&m->tree, 0, 0);
                         ui_scroll_set(&m->scroll, m->tree.node[0].offset);
+                        if (x >= 0 && y >= 0 && x < m->width && y < m->height)
+                                m->hot = ui_popmenu_at(m, x, y);
                 }
                 return UI_MENU_NOTHING;
         }
@@ -13373,6 +13405,8 @@ static int ui_popmenu_pump(struct ui_popup address_to p)
 
 // The keys the kit moves by (the evdev codes the compositor sends in a key's a).
 #define UI_KEY_ESCAPE 1
+#define UI_KEY_1 2
+#define UI_KEY_9 10
 #define UI_KEY_ENTER 28
 #define UI_KEY_SPACE 57
 #define UI_KEY_HOME 102
@@ -15023,19 +15057,37 @@ static int ui_view_end(struct ui_view address_to v)
         v->dropped = v->tree.dropped;
         if (ui_rtl())
                 ui_tree_mirror(&v->tree);
+        {
+                b32 reclamped = false;
+                for (int at = 0; at < v->tree.count; at++)
+                {
+                        struct ui_node address_to n = &v->tree.node[at];
+                        const struct ui_item address_to item = &v->item[at];
+                        if (item->scroll >= 0)
+                        {
+                                // The region is the container:
+                                struct ui_scroll address_to s = &v->scroll[item->scroll];
+                                int was_offset = n->offset;
+                                s->x = ui_rtl() ? n->x : n->x + n->w - ui_scroll_width(ui), s->y = n->y, s->height = s->view = n->h;
+                                s->content = n->extent + n->pad[2] + n->pad[3], s->scale = scale;
+                                s->inset = (ui_rtl() ? n->x <= 0 : n->x + n->w >= v->tree.node[0].w) ? ui_close_inset() : 0;
+                                ui_scroll_clamp(s);
+                                n->offset = ui_scroll_rest(s, s->scroll, s->view);
+                                if (n->offset != was_offset)
+                                        reclamped = true;
+                        }
+                }
+                if (reclamped)
+                {
+                        ui_tree_run(&v->tree, v->width, v->limit);
+                        if (ui_rtl())
+                                ui_tree_mirror(&v->tree);
+                }
+        }
         for (int at = 0; at < v->tree.count; at++)
         {
                 const struct ui_node address_to n = &v->tree.node[at];
                 const struct ui_item address_to item = &v->item[at];
-                if (item->scroll >= 0)
-                {
-                        // The region is the container:
-                        struct ui_scroll address_to s = &v->scroll[item->scroll];
-                        s->x = ui_rtl() ? n->x : n->x + n->w - ui_scroll_width(ui), s->y = n->y, s->height = s->view = n->h;
-                        s->content = n->extent + n->pad[2] + n->pad[3], s->scale = scale;
-                        s->inset = (ui_rtl() ? n->x <= 0 : n->x + n->w >= v->tree.node[0].w) ? ui_close_inset() : 0;
-                        ui_scroll_clamp(s);
-                }
                 if (item->control)
                         ui_view_box(ui, n, item->control);
                 if (item->list)
@@ -16599,7 +16651,7 @@ static fn ui_iconbutton_draw(struct ui address_to ui, const struct ui_iconbutton
                 top += ui_px(ui, 1);
         if (b->failed && !b->disabled)
                 ui_round(ui, b->x, b->y, b->w, b->h, b->w < b->h ? b->w / 2 : b->h / 2, ui_role(UI_ERROR_CONTAINER) | 0xff000000u);
-        else if ((b->down && !b->disabled) || b->hover || b->focus)
+        else if (!b->disabled && (b->down || b->hover || b->focus))
         {
                 unsigned int fill = b->down ? (ui_mix(ui_role(UI_ON_SURFACE), 16, ui_role(UI_SURFACE_HIGHEST)) | 0xff000000u)
                                             : b->focus ? (ui_role(UI_PRIMARY_CONTAINER) | 0xff000000u) : (ui_role(UI_SURFACE_HIGHEST) | 0xff000000u);
@@ -16627,7 +16679,11 @@ static fn ui_iconbutton_tip(struct ui address_to ui, const struct ui_iconbutton 
         wide = ui_kit_measure(ui, (string_address)b->tip, UI_LABEL_MEDIUM) + 2 * pad;
         high = ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line) + ui_dev(ui, 8);
         x = b->x + b->w / 2 - wide / 2, y = b->y + b->h + gap;
-        x = x < 0 ? 0 : x + wide > ui->width ? ui->width - wide : x;
+        if (y + high > ui->height && b->y - gap - high >= 0)
+                y = b->y - gap - high;
+        x = x + wide > ui->width ? ui->width - wide : x;
+        if (x < 0)
+                x = 0;
         ui_round(ui, x, y, wide, high, high / 2, ui_role(UI_SURFACE_HIGHEST) | 0xff000000u);
         ui_kit_text(ui, x + pad, ui_kit_baseline(ui, y + (high - ui_dev(ui, ui_types[UI_LABEL_MEDIUM].line)) / 2, UI_LABEL_MEDIUM), (string_address)b->tip,
                     UI_LABEL_MEDIUM, ui_text_colour(ui, UI_ON_SURFACE), 0);
@@ -20550,6 +20606,7 @@ static int ui_row_whole(struct ui address_to ui, struct ui_list address_to l, in
 static fn ui_list_layout(struct ui address_to ui, struct ui_list address_to l)
 {
         int y = 0, section = 0;
+        l->hover_at = -1;
         if (l->virtual)
         {
                 // Every row is a row high: the length is their number times that, and the places are those near the view.
@@ -21126,6 +21183,13 @@ static p32 ui_view_key(struct ui address_to ui, struct ui_view address_to v, con
                 ui_view_let_go(v), c = null;
         if (!(event->flags & WINDOW_KEY_DOWN) || ui_key_modifier(key))
                 return 0;
+        if (!c && key == UI_KEY_TAB && !(event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_ALT)))
+        {
+                b32 back = (event->flags & WINDOW_KEY_SHIFT) != 0;
+                to = ui_view_next(v, back ? v->tree.count : -1, back ? -1 : 1);
+                if (to >= 0)
+                        return ui_view_put(ui, v, to, null, 0);
+        }
         if (!c || (ui_view_button_of(v, c) && (!arrow || (event->flags & (WINDOW_KEY_CONTROL | WINDOW_KEY_ALT)))))
         {
                 asks = ui_buttons_key(&v->group, event);
@@ -21720,12 +21784,12 @@ static struct ui_control address_to ui_list_row_place(struct ui address_to ui, s
         if (!p->control)
                 return null;
         if (c->kind != UI_INPUT)
-                c->item = ui_control_hit(ui, c, l->pointer_x, l->pointer_y), c->hover = c->item >= 0 && l->hover == id;
+                c->item = c->disabled ? -1 : ui_control_hit(ui, c, l->pointer_x, l->pointer_y), c->hover = !c->disabled && c->item >= 0 && l->hover == id;
         // A row's button is the whole row's: lit while the row is under the pointer, pressed while the row is, ringed while the keys are on it.
         if (c->kind == UI_BUTTON)
-                c->hover = l->hover == id, c->down = l->down == id, c->focused = l->keys && l->lit && l->focus == id;
+                c->hover = !c->disabled && l->hover == id, c->down = !c->disabled && l->down == id, c->focused = !c->disabled && l->keys && l->lit && l->focus == id;
         if (c->kind == UI_SLIDER)
-                c->hover_x = c->hover ? ui_slider_along(ui, c, l->pointer_x, l->pointer_y) : -1, c->pointer_x = l->pointer_x, c->pointer_y = l->pointer_y;
+                c->hover_x = !c->disabled && c->hover ? ui_slider_along(ui, c, l->pointer_x, l->pointer_y) : -1, c->pointer_x = l->pointer_x, c->pointer_y = l->pointer_y;
         return c;
 }
 
@@ -23139,7 +23203,9 @@ static fn ui_list_draw(struct ui address_to ui, struct ui_list address_to l)
         // The rows have moved under a mouse that has not (a wheel's turn, a throw, a key's reveal, the bar):
         if (l->pointer_mouse && l->scroll.scroll != l->hover_at)
         {
-                l->hover = ui_list_hit(ui, l, l->pointer_x, l->pointer_y);
+                l->hover = (ui_list_in_gutter(l, l->pointer_x, l->pointer_y) ||
+                            (l->scroll.content > l->scroll.view && ui_scroll_reach(ui, &l->scroll, l->pointer_x, l->pointer_y)))
+                               ? -1 : ui_list_hit(ui, l, l->pointer_x, l->pointer_y);
                 l->hover_at = l->scroll.scroll;
         }
         // The rows are drawn at rest, inside the list's ends, and a pull past an end is the picture stretched (ui_scroll_pull), as Android 12's is.
@@ -24475,12 +24541,15 @@ static fn ui_page_column(struct ui address_to ui, struct ui_page address_to p, b
         ui_scroll_frame(ui, &p->column_scroll);
         ui->top = top, ui->bottom = bottom;
         if (c->kind != UI_TABS)
+        {
                 c->kind = UI_TABS, c->variant = UI_TABS_VERTICAL, c->at = chosen;
+                ui_control_start(c);
+        }
         ui_page_column_place(ui, p);
         rest = ui_scroll_rest(&p->column_scroll, p->column_scroll.scroll, bottom - top);
         c->y = (top - rest) * 100 / ui->scale, c->h = UI_ROW;
         c->disabled = disabled, c->focused = keys;
-        c->item = ui_control_hit(ui, c, ui_kit.pointer_x, ui_page_column_unpull(ui, p, ui_kit.pointer_y));
+        c->item = ui_page_column_hit(ui, p, ui_kit.pointer_x, ui_kit.pointer_y);
         c->hover = c->item >= 0;
         if (chosen != c->at)
                 ui_tabs_choose(ui, c, chosen);
@@ -24585,6 +24654,7 @@ static b32 ui_page_menu_open(const struct ui address_to ui, struct ui_page addre
         }
         p->menu_row = row, p->menu_x = x, p->menu_y = y;
         m->hot = current_at >= 0 ? current_at : 0;
+        ui_popmenu_reveal(m);
         ui_popmenu_present(menu);
         return true;
 }
@@ -25128,8 +25198,13 @@ static fn ui_page_drawer_settle(struct ui_page address_to p, b32 open, b64 speed
         b64 at = ui_page_drawer_share(p, &live);
 
         p->drawer_hand = 0, p->drawer_open = open;
-        ui_spring_go(&p->drawer_spring, at - (open ? UI_ONE : 0), 0);
-        p->drawer_spring.speed[0] = speed;
+        if (ui_kit.motion)
+                ui_spring_stop(&p->drawer_spring);
+        else
+        {
+                ui_spring_go(&p->drawer_spring, at - (open ? UI_ONE : 0), 0);
+                p->drawer_spring.speed[0] = speed;
+        }
         p->menu.down = p->menu.hover = false;
         ui_page_redraw(p);
 }
@@ -25271,6 +25346,8 @@ static b32 ui_page_drawer_event(struct ui address_to ui, struct ui_page address_
                 p->pane = 1, ui_page_drawer_shut(p);
                 return true;
         }
+        if (event->type == WINDOW_EVENT_WHEEL && p->drawer_open && !ui_page_in_column(p, x))
+                return true;
         if (!pointer)
                 return false;
         if (!p->drawer_open)
@@ -25290,6 +25367,16 @@ static b32 ui_page_drawer_event(struct ui address_to ui, struct ui_page address_
         // A press the column holds (a finger dragging its groups past the drawer's edge) has its motions and its lift wherever they are.
         if (!ui_page_in_column(p, x) && !p->press.down)
         {
+                if (event->type == WINDOW_EVENT_MOTION)
+                {
+                        if (p->column.item >= 0 || p->column.hover)
+                        {
+                                p->column.item = -1, p->column.hover = 0;
+                                ui_page_damage(p, ui_page_column_top(p), ui_page_column_bottom(p));
+                        }
+                        ui_kit_shape = WINDOW_POINTER_ARROW;
+                        return true;
+                }
                 if (event->type != WINDOW_EVENT_BUTTON || !down)
                         return event->type == WINDOW_EVENT_BUTTON;
                 p->drawer_eats = true;
@@ -25941,7 +26028,7 @@ static b32 ui_alert_event(struct ui address_to ui, struct ui_alert address_to a,
         if (!a->open)
                 return false;
         if (event->type == WINDOW_EVENT_KEY && (event->flags & WINDOW_KEY_DOWN) &&
-            (event->a == UI_KEY_ENTER || event->a == UI_KEY_ESCAPE || event->a == UI_KEY_SPACE))
+            (event->a == UI_KEY_ENTER || event->a == UI_KEY_ENTER_PAD || event->a == UI_KEY_ESCAPE || event->a == UI_KEY_SPACE))
         {
                 a->open = false;
                 if (dirty) *dirty = true;
@@ -25950,11 +26037,13 @@ static b32 ui_alert_event(struct ui address_to ui, struct ui_alert address_to a,
         if (event->type == WINDOW_EVENT_MOTION || event->type == WINDOW_EVENT_BUTTON)
         {
                 b32 down = event->type == WINDOW_EVENT_BUTTON && (event->flags & WINDOW_KEY_DOWN) != 0;
+                b32 was_hover = a->ok.hover, was_down = a->ok.down;
                 int x = event->type == WINDOW_EVENT_MOTION ? (int)event->a : ui_kit.pointer_x;
                 int y = event->type == WINDOW_EVENT_MOTION ? (int)event->b : ui_kit.pointer_y;
                 if (ui_kit_pointer(ui, &a->ok, 1, (int)event->type, x, y, down, event->flags) == &a->ok)
                         a->open = false;
-                if (dirty) *dirty = true;
+                if (dirty && (event->type == WINDOW_EVENT_BUTTON || a->ok.hover != was_hover || a->ok.down != was_down || !a->open))
+                        *dirty = true;
                 return true;
         }
         return false;
@@ -27898,6 +27987,7 @@ static int ui_app_run(struct ui_app address_to app)
                                 if (ui_kit_bare)
                                         ui_fields_blur(false);
                                 ui_kit.buttons = 0;
+                                ui_kit.pointer_x = ui_kit.pointer_y = -UI_TREE_MOST;
                                 if (app->view)
                                         ui_view_cancel(app->ui, app->view);
                                 else if (ui_kit_held)
@@ -27971,10 +28061,14 @@ static int ui_app_run(struct ui_app address_to app)
                                 timeout = (long)((positive)ui_kit.drawn + period - now);
                         else
                         {
+                                b32 was_busy = ui_kit.busy;
                                 ui_kit.now = (b64)now, ui_kit.busy = 0, ui_kit.damage_top = ui_kit.damage_bottom = 0;
                                 ui_kit_turn();
                                 if (!ui_app_frame(app))
-                                        timeout = 50000000;
+                                {
+                                        ui_kit.busy |= was_busy;
+                                        timeout = timeout < 0 || timeout > (long)period ? (long)period : timeout;
+                                }
                                 else
                                 {
                                         positive line = (positive)ui_kit.drawn + period;
@@ -28000,8 +28094,6 @@ static int ui_app_run(struct ui_app address_to app)
                         if (clock >= (positive)ui_kit.drawn && (positive)timeout >= period / 2 && (positive)timeout <= period + period / 4 && since < 4 * period)
                         {
                                 positive due = (positive)ui_kit.drawn + (since / period + 1) * period;
-                                if (due - clock < 2000000u)
-                                        due += period;
                                 timeout = (long)(due - clock);
                         }
                 }
@@ -33560,8 +33652,11 @@ static fn ui_dock_ws_add_tab(struct ui_dock_ws address_to ws, int tab_idx)
         ws->active_leaf = leaf;
 }
 
+static fn ui_dock_ws_cancel(struct ui_dock_ws address_to ws);
+
 static fn ui_dock_ws_remove_tab(struct ui_dock_ws address_to ws, int tab_idx, b32 shift_indices)
 {
+        b32 removed = false;
         for (int i = 0; i < UI_DOCK_MAX_NODES; i++)
         {
                 if (ws->nodes[i].kind != UI_DOCK_TABS)
@@ -33574,8 +33669,11 @@ static fn ui_dock_ws_remove_tab(struct ui_dock_ws address_to ws, int tab_idx, b3
                                 for (int j = k; j + 1 < (int)n->ntabs; j++)
                                         n->tabs[j] = n->tabs[j + 1];
                                 n->ntabs--;
+                                if (k < (int)n->active)
+                                        n->active--;
                                 if (n->active >= n->ntabs && n->ntabs > 0)
                                         n->active = (ui_u8)(n->ntabs - 1);
+                                removed = true;
                                 k--;
                         }
                         else if (shift_indices && (int)n->tabs[k] > tab_idx)
@@ -33585,6 +33683,7 @@ static fn ui_dock_ws_remove_tab(struct ui_dock_ws address_to ws, int tab_idx, b3
                 {
                         int parent = ui_dock_ws_parent(ws, i);
                         n->kind = UI_DOCK_FREE;
+                        removed = true;
                         if (parent >= 0)
                         {
                                 int sib = (int)ws->nodes[parent].child[0] == i ? (int)ws->nodes[parent].child[1] : (int)ws->nodes[parent].child[0];
@@ -33606,6 +33705,8 @@ static fn ui_dock_ws_remove_tab(struct ui_dock_ws address_to ws, int tab_idx, b3
                                 ws->active_leaf = ui_dock_ws_first_leaf(ws);
                 }
         }
+        if (removed)
+                ui_dock_ws_cancel(ws);
 }
 
 static fn ui_dock_ws_focus_tab(struct ui_dock_ws address_to ws, int tab_idx)
@@ -33641,17 +33742,17 @@ static fn ui_dock_ws_reorder_tab(struct ui_dock_ws address_to ws, int leaf, int 
         ws->active_leaf = leaf;
 }
 
-static fn ui_dock_ws_move_tab(struct ui_dock_ws address_to ws, int src_node, int tab_idx, int dst_node, int zone)
+static b32 ui_dock_ws_move_tab(struct ui_dock_ws address_to ws, int src_node, int tab_idx, int dst_node, int zone)
 {
         if (src_node < 0 || dst_node < 0 || src_node >= UI_DOCK_MAX_NODES || dst_node >= UI_DOCK_MAX_NODES)
-                return;
+                return false;
         if (ws->nodes[dst_node].kind != UI_DOCK_TABS)
-                return;
+                return false;
         if (src_node == dst_node && (zone == UI_DOCK_CENTER || ws->nodes[src_node].ntabs <= 1))
-                return;
+                return false;
         ui_dock_ws_remove_tab(ws, tab_idx, false);
         if (ws->nodes[dst_node].kind != UI_DOCK_TABS)
-                return ui_dock_ws_add_tab(ws, tab_idx);
+                return ui_dock_ws_add_tab(ws, tab_idx), true;
         if (zone == UI_DOCK_CENTER)
         {
                 struct ui_dock_node address_to dn = &ws->nodes[dst_node];
@@ -33660,7 +33761,7 @@ static fn ui_dock_ws_move_tab(struct ui_dock_ws address_to ws, int src_node, int
                         dn->tabs[dn->ntabs] = (ui_u8)tab_idx;
                         dn->active = dn->ntabs++;
                         ws->active_leaf = dst_node;
-                        return;
+                        return true;
                 }
         }
         int new_leaf = ui_dock_ws_alloc(ws), sp = ui_dock_ws_alloc(ws);
@@ -33668,7 +33769,7 @@ static fn ui_dock_ws_move_tab(struct ui_dock_ws address_to ws, int src_node, int
         {
                 if (new_leaf >= 0) ws->nodes[new_leaf].kind = UI_DOCK_FREE;
                 if (sp >= 0) ws->nodes[sp].kind = UI_DOCK_FREE;
-                return ui_dock_ws_add_tab(ws, tab_idx);
+                return ui_dock_ws_add_tab(ws, tab_idx), true;
         }
         ws->nodes[new_leaf].kind = UI_DOCK_TABS;
         ws->nodes[new_leaf].tabs[0] = (ui_u8)tab_idx;
@@ -33690,6 +33791,7 @@ static fn ui_dock_ws_move_tab(struct ui_dock_ws address_to ws, int src_node, int
         else if (ws->root == dst_node)
                 ws->root = sp;
         ws->active_leaf = new_leaf;
+        return true;
 }
 
 static int ui_dock_ws_gutter(const struct ui address_to ui)
@@ -33730,27 +33832,11 @@ static int ui_dock_ws_tab_widths(struct ui address_to ui, const struct ui_dock_n
         return total;
 }
 
-static int ui_dock_ws_tab_at(int rx, const int widths[UI_DOCK_MAX_TABS], int ntabs, int lx, int address_to tab_right_out)
-{
-        int cx = rx;
-        for (int k = 0; k < ntabs; k++)
-        {
-                int r = cx + widths[k];
-                if (lx >= cx && lx < r)
-                {
-                        if (tab_right_out) *tab_right_out = r;
-                        return k;
-                }
-                cx = r;
-        }
-        return -1;
-}
-
 // A leaf's tab bar in the workspace's own coordinates (rects as ui_dock_layout left them): where it starts, where its tabs must end
-// (short of the window's own buttons when the leaf is at the workspace's top right), and each tab's width.
+// (short of the window's own buttons when the leaf is at the workspace's top edge), and each tab's width.
 struct ui_dock_ws_bar
 {
-        int rx, ry, rw, right, ntabs, total;
+        int rx, ry, rw, left, right, ntabs, total;
         int widths[UI_DOCK_MAX_TABS];
 };
 
@@ -33759,10 +33845,14 @@ static b32 ui_dock_ws_bar_of(struct ui address_to ui, const struct ui_dock_ws ad
 {
         if (i < 0 || i >= UI_DOCK_MAX_NODES || ws->nodes[i].kind != UI_DOCK_TABS)
                 return false;
+        int chrome = ui_dev(ui, 108), edge = ui_dev(ui, 8);
         b->rx = ws->rects[i * 4 + 0], b->ry = ws->rects[i * 4 + 1], b->rw = ws->rects[i * 4 + 2];
-        b->right = b->rx + b->rw - (b->ry == 0 && b->rx + b->rw >= aw - ui_dev(ui, 8) ? ui_dev(ui, 108) : 0);
+        b->left = b->rx + (ui_rtl() && b->ry == 0 && b->rx <= edge ? chrome : 0);
+        b->right = b->rx + b->rw - (!ui_rtl() && b->ry == 0 && b->rx + b->rw >= aw - edge ? chrome : 0);
+        if (b->left > b->right)
+                b->left = b->right;
         b->ntabs = (int)ws->nodes[i].ntabs;
-        b->total = ui_dock_ws_tab_widths(ui, &ws->nodes[i], ops, b->right - b->rx - (ops->on_add ? ui_dev(ui, 32) : 0), b->widths);
+        b->total = ui_dock_ws_tab_widths(ui, &ws->nodes[i], ops, b->right - b->left - (ops->on_add ? ui_dev(ui, 32) : 0), b->widths);
         return true;
 }
 
@@ -33823,6 +33913,26 @@ static b32 ui_dock_ws_key(struct ui_dock_ws address_to ws, const struct window_e
                 }
                 return true;
         }
+        if (!(flags & WINDOW_KEY_SHIFT) && key >= UI_KEY_1 && key <= UI_KEY_9)
+        {
+                if (leaf >= 0 && leaf < UI_DOCK_MAX_NODES && ws->nodes[leaf].kind == UI_DOCK_TABS && ws->nodes[leaf].ntabs > 0 && ops->on_focus)
+                {
+                        struct ui_dock_node address_to n = &ws->nodes[leaf];
+                        int slot = key == UI_KEY_9 ? (int)n->ntabs - 1 : (int)(key - UI_KEY_1);
+                        if (slot >= 0 && slot < (int)n->ntabs)
+                        {
+                                int to = (int)n->tabs[slot];
+                                if (to >= 0 && to < ops->tab_count)
+                                {
+                                        n->active = (ui_u8)slot, ws->active_leaf = leaf;
+                                        ops->on_focus(to, leaf);
+                                        if (ops->on_dirty)
+                                                ops->on_dirty();
+                                }
+                        }
+                }
+                return true;
+        }
         if ((flags & WINDOW_KEY_SHIFT) && ui_key_letter(event) == 't' && ops->on_add)
                 return ops->on_add(leaf, false, -1, -1), true;
         if ((flags & WINDOW_KEY_SHIFT) && ui_key_letter(event) == 'w' && ops->on_close && tid >= 0)
@@ -33841,7 +33951,7 @@ static int ui_dock_ws_reach(struct ui address_to ui, struct ui_dock_ws address_t
                 struct ui_dock_ws_bar b;
                 if (!ui_dock_ws_bar_of(ui, ws, ops, i, aw, &b) || b.ry != 0 || !b.ntabs)
                         continue;
-                int far = b.rx + b.total + (ops->on_add ? ui_dev(ui, 32) : 0);
+                int far = b.left + b.total + (ops->on_add ? ui_dev(ui, 32) : 0);
                 far = far < b.right ? far : b.right;
                 reach = far > reach ? far : reach;
         }
@@ -33934,21 +34044,33 @@ static int ui_dock_ws_tab_under(struct ui address_to ui, const struct ui_dock_ws
                                 b32 address_to on_close, int address_to add)
 {
         struct ui_dock_ws_bar b;
-        int tab_right = 0, tab_h = ui_dev(ui, 32), k;
+        int tab_h = ui_dev(ui, 32), vis_x;
 
         *node = -1, *place = -1, *on_close = false, *add = -1;
         if ((hk != UI_DOCK_HIT_TAB && hk != UI_DOCK_HIT_BAR_FREE) || !ui_dock_ws_bar_of(ui, ws, ops, ho->node, aw, &b) || ly < b.ry || ly >= b.ry + tab_h)
                 return -1;
-        k = ui_dock_ws_tab_at(b.rx, b.widths, b.ntabs, lx, &tab_right);
-        if (k >= 0 && tab_right <= b.right)
+        vis_x = b.left;
+        for (int k = 0; k < b.ntabs; k++)
         {
-                int tid = (int)ws->nodes[ho->node].tabs[k];
+                int tid = (int)ws->nodes[ho->node].tabs[k], tw = b.widths[k];
                 if (tid < 0 || tid >= ops->tab_count)
-                        return -1;
-                *node = ho->node, *place = k, *on_close = lx >= tab_right - ui_dev(ui, 26);
-                return tid;
+                        continue;
+                if (vis_x + tw > b.right)
+                        break;
+                int tab_right = vis_x + tw;
+                if (lx >= vis_x && lx < tab_right)
+                {
+                        b32 act = k == (int)ws->nodes[ho->node].active;
+                        b32 can_close = act || tw >= ui_dev(ui, 72);
+                        *node = ho->node, *place = k;
+                        *on_close = can_close &&
+                                    lx >= tab_right - ui_dev(ui, 26) && lx < tab_right - ui_dev(ui, 4) &&
+                                    ly >= b.ry + ui_dev(ui, 4) && ly < b.ry + tab_h - ui_dev(ui, 4);
+                        return tid;
+                }
+                vis_x = tab_right;
         }
-        if (ops->on_add && b.rx + b.total + tab_h <= b.right && lx >= b.rx + b.total && lx < b.rx + b.total + tab_h)
+        if (ops->on_add && vis_x + tab_h <= b.right && lx >= vis_x && lx < vis_x + tab_h)
                 *add = ho->node;
         return -1;
 }
@@ -33956,7 +34078,7 @@ static int ui_dock_ws_tab_under(struct ui address_to ui, const struct ui_dock_ws
 // The place a dragged tab would land on its bar: as many of the others as have their middle left of the dragged tab's middle.
 static int ui_dock_ws_slot(const struct ui_dock_ws_bar address_to b, int src, int middle)
 {
-        int x = b->rx, slot = 0;
+        int x = b->left, slot = 0;
         for (int k = 0; k < b->ntabs; k++)
         {
                 if (k == src)
@@ -34030,9 +34152,10 @@ static fn ui_dock_ws_tab_paint(struct ui address_to ui, const struct ui_dock_ws_
         }
         if (ops->tab_icon)
                 ops->tab_icon(ui, tid, x + pad, y + (tab_h - icon_sz) / 2, icon_sz, act ? ink : sub);
+        b32 can_close = act || tw >= ui_dev(ui, 72);
         int lbl_x = x + pad + (ops->tab_icon ? icon_sz + ui_dev(ui, 6) : 0);
         int close_x = x + tw - pad - close_pill;
-        int max_lbl = close_x - lbl_x - ui_dev(ui, 4);
+        int max_lbl = (can_close || status != UI_TAB_STATUS_NONE ? close_x - ui_dev(ui, 4) : x + tw - pad) - lbl_x;
         char fitted[128];
         const char address_to nm = ops->tab_title ? ops->tab_title(tid) : "";
         string_address lbl = ui_fit(ui, (string_address)nm, UI_LABEL_MEDIUM, max_lbl > 8 ? max_lbl : 8, fitted, sizeof(fitted));
@@ -34040,17 +34163,17 @@ static fn ui_dock_ws_tab_paint(struct ui address_to ui, const struct ui_dock_ws_
         ui_kit_text(ui, lbl_x, ui_kit_baseline(ui, ty, UI_LABEL_MEDIUM), lbl, UI_LABEL_MEDIUM, act ? ink : sub, 0);
 
         int close_y = y + (tab_h - close_pill) / 2;
-        if (close_hot)
+        if (can_close && close_hot)
         {
                 struct ui_box cp = ui_box_px(close_x, close_y, close_pill, close_pill, (close_pill / 2) * 256);
                 ui_kit_layer_fill(ui, &cp, ink & 0xffffffu, 36);
         }
-        if (status != UI_TAB_STATUS_NONE && !close_hot)
+        if (status != UI_TAB_STATUS_NONE && !(can_close && close_hot))
         {
                 int dot = ui_px(ui, UI_DOT);
                 ui_kit_dot(ui, close_x + (close_pill - dot) / 2, y + (tab_h - dot) / 2, ui_tab_status_colour(status) | 0xff000000u);
         }
-        else if (!lifted && (close_hot || hovered || act))
+        else if (!lifted && can_close && (close_hot || hovered || act))
                 ui_icon(ui, UI_ICON_REMOVE, close_x + (close_pill - close_sz) / 2, y + (tab_h - close_sz) / 2, close_sz, 0, close_hot ? ink : sub);
 }
 
@@ -34072,7 +34195,7 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                 struct ui_dock_ws_bar b;
                 if (n->kind != UI_DOCK_TABS || n->ntabs == 0 || !ui_dock_ws_bar_of(ui, ws, ops, i, aw, &b))
                         continue;
-                int rx = ax + b.rx, ry = ay + b.ry, rw = b.rw, rh = ws->rects[i * 4 + 3], bar_right = ax + b.right;
+                int rx = ax + b.rx, ry = ay + b.ry, rw = b.rw, rh = ws->rects[i * 4 + 3], bar_left = ax + b.left, bar_right = ax + b.right;
                 if (rw <= 0 || rh <= 0)
                         continue;
 
@@ -34095,7 +34218,7 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                 if (sliding && place <= ws->drop_idx)
                         order[count++] = -1;
 
-                int cur_x = rx;
+                int cur_x = bar_left;
                 for (int at = 0; at < count; at++)
                 {
                         int k = order[at];
@@ -34134,7 +34257,7 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                 {
                         int tw = b.widths[src], lx = ws->drag_x - ws->drag_grab;
                         lx = lx > bar_right - tw ? bar_right - tw : lx;
-                        lx = lx < rx ? rx : lx;
+                        lx = lx < bar_left ? bar_left : lx;
                         ui_dock_ws_tab_paint(ui, ops, &c, ws->drag_tab, lx, ry, tw, tab_h, UI_DOCK_TAB_ACTIVE | UI_DOCK_TAB_LIFTED);
                 }
         }
@@ -34156,6 +34279,15 @@ static fn ui_dock_ws_draw(struct ui address_to ui, struct ui_dock_ws address_to 
                         ui_kit_ring(ui, &dz, ui_q8(ui, 2), (c.accent & 0xffffffu) | 0xd0000000u);
                 }
         }
+}
+
+static fn ui_dock_ws_cancel(struct ui_dock_ws address_to ws)
+{
+        ws->hover_node = -1, ws->hover_tab = -1, ws->hover_close = 0, ws->hover_add = -1;
+        ws->arm_how = 0, ws->arm_tid = -1;
+        ws->drag_node = -1, ws->drag_tab = -1, ws->dragging = false, ws->tear_off = false, ws->drag_grab = 0;
+        ws->drop_node = -1, ws->drop_zone = -1, ws->drop_idx = -1;
+        ws->split_drag = -1;
 }
 
 // Every press and release over the bars: a tab goes to the front on its press and can be dragged from there (along its bar, onto another
@@ -34181,7 +34313,23 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                         return true;
                 }
                 if (ws->arm_how)
+                {
+                        if (ws->arm_how == 1)
+                        {
+                                struct ui_dock_hit_out ho;
+                                ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
+                                int node, place, add;
+                                b32 on_close;
+                                int tid = ui_dock_ws_tab_under(ui, ws, ops, aw, lx, ly, hk, &ho, &node, &place, &on_close, &add);
+                                int hc = (tid == ws->arm_tid && on_close) ? 1 : 0;
+                                if (hc != ws->hover_close)
+                                {
+                                        ws->hover_close = hc;
+                                        if (ops->on_dirty) ops->on_dirty();
+                                }
+                        }
                         return true;
+                }
                 if (ws->drag_tab >= 0)
                 {
                         ui_kit_shape = WINDOW_POINTER_HAND;
@@ -34190,16 +34338,17 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                 ws->dragging = true;
                         if (ws->dragging)
                         {
+                                int tear = ui_dev(ui, 28);
                                 ws->tear_off = false, ws->drop_idx = -1;
                                 if (ops->on_tear_off && ops->tab_count > 1 &&
-                                    ((int)event->a < 0 || (int)event->b < 0 || (int)event->a >= win_w || (int)event->b >= win_h))
+                                    (int)event->a > -UI_TREE_MOST / 2 && (int)event->b > -UI_TREE_MOST / 2 &&
+                                    ((int)event->a < -tear || (int)event->b < -tear ||
+                                     (int)event->a >= win_w + tear || (int)event->b >= win_h + tear))
                                 {
                                         /* out of the window: the tab is a window of its own at once, under the pointer where the tab
                                            was taken (its bar at the top, the tab at the bar's left), and the compositor drags it on */
                                         int tid = ws->drag_tab, held_x = ws->drag_grab, held_y = ws->drag_y0 - ay - ws->rects[ws->drag_node * 4 + 1];
-                                        ws->drag_node = -1, ws->drag_tab = -1, ws->dragging = false, ws->tear_off = false;
-                                        ws->drop_node = -1, ws->drop_zone = -1, ws->drop_idx = -1;
-                                        ws->hover_node = -1, ws->hover_tab = -1, ws->hover_close = 0;
+                                        ui_dock_ws_cancel(ws);
                                         ops->on_tear_off(tid, held_x, held_y);
                                         if (ops->on_dirty) ops->on_dirty();
                                         return true;
@@ -34207,8 +34356,12 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                 struct ui_dock_hit_out ho;
                                 struct ui_dock_ws_bar b;
                                 ui_u32 hk = ui_dock_hit(ws->nodes, ws->rects, UI_DOCK_MAX_NODES, tab_h, tab_w, gutter, lx, ly, &ho);
-                                b32 own_bar = (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE) && ho.node == ws->drag_node;
-                                if (own_bar && ui_dock_ws_bar_of(ui, ws, ops, ws->drag_node, aw, &b))
+                                b32 have_bar = ui_dock_ws_bar_of(ui, ws, ops, ws->drag_node, aw, &b);
+                                b32 own_bar = have_bar &&
+                                              (((hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE) && ho.node == ws->drag_node) ||
+                                               (lx >= b.rx && lx < b.rx + b.rw &&
+                                                ly >= b.ry - ui_dev(ui, 24) && ly < b.ry + tab_h + ui_dev(ui, 28)));
+                                if (own_bar)
                                 {
                                         int src = -1;
                                         for (int k = 0; k < b.ntabs; k++)
@@ -34221,16 +34374,32 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                 else if (hk != UI_DOCK_HIT_NONE && ho.node >= 0 && ho.node < UI_DOCK_MAX_NODES &&
                                          ws->nodes[ho.node].kind == UI_DOCK_TABS)
                                 {
+                                        int crect[4] = {
+                                            ws->rects[ho.node * 4 + 0],
+                                            ws->rects[ho.node * 4 + 1] + tab_h,
+                                            ws->rects[ho.node * 4 + 2],
+                                            ws->rects[ho.node * 4 + 3] - tab_h
+                                        };
+                                        int zone = (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE || crect[3] <= 0)
+                                                       ? UI_DOCK_CENTER
+                                                       : ui_dock_zone_of(crect, lx, ly);
+                                        if (ws->nodes[ho.node].ntabs >= UI_DOCK_MAX_TABS && zone == UI_DOCK_CENTER)
+                                                zone = UI_DOCK_BOTTOM;
                                         ws->drop_node = ho.node;
-                                        ws->drop_zone = (hk == UI_DOCK_HIT_TAB || hk == UI_DOCK_HIT_BAR_FREE)
-                                                            ? UI_DOCK_CENTER
-                                                            : ui_dock_zone_of(&ws->rects[ho.node * 4], lx, ly);
+                                        ws->drop_zone = zone;
                                 }
                                 else
                                         ws->drop_node = -1, ws->drop_zone = -1;
                         }
                         if (ops->on_dirty) ops->on_dirty();
                         return true;
+                }
+                if ((int)event->a < -1000 || (int)event->b < -1000)
+                {
+                        b32 had = ws->hover_node >= 0 || ws->hover_tab >= 0 || ws->hover_close || ws->hover_add >= 0;
+                        ws->hover_node = -1, ws->hover_tab = -1, ws->hover_close = 0, ws->hover_add = -1;
+                        if (had && ops->on_dirty) ops->on_dirty();
+                        return false;
                 }
                 {
                         struct ui_dock_hit_out ho;
@@ -34277,11 +34446,13 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                 if (ws->drop_node >= 0 && ws->drop_idx >= 0)
                                         ui_dock_ws_reorder_tab(ws, ws->drop_node, ws->drag_tab, ws->drop_idx);
                                 else if (ws->drop_node >= 0 && ws->drop_zone >= 0)
-                                        ui_dock_ws_move_tab(ws, ws->drag_node, ws->drag_tab, ws->drop_node, ws->drop_zone);
+                                {
+                                        int moved_tid = ws->drag_tab;
+                                        if (ui_dock_ws_move_tab(ws, ws->drag_node, moved_tid, ws->drop_node, ws->drop_zone) && ops->on_focus)
+                                                ops->on_focus(moved_tid, ws->active_leaf);
+                                }
                         }
-                        ws->drag_node = -1, ws->drag_tab = -1, ws->dragging = false, ws->tear_off = false;
-                        ws->drop_node = -1, ws->drop_zone = -1, ws->drop_idx = -1;
-                        ws->hover_node = -1, ws->hover_tab = -1, ws->hover_close = 0; // the places moved: the next motion finds what is under it
+                        ui_dock_ws_cancel(ws); // the places moved: the next motion finds what is under it
                         if (ops->on_dirty) ops->on_dirty();
                         return true;
                 }
@@ -34321,7 +34492,7 @@ static b32 ui_dock_ws_event(struct ui address_to ui, struct ui_dock_ws address_t
                                 if (ops->on_focus) ops->on_focus(tid, node);
                                 ws->drag_node = node, ws->drag_tab = tid;
                                 ws->drag_x0 = ws->drag_x = ui_kit.pointer_x, ws->drag_y0 = ws->drag_y = ui_kit.pointer_y;
-                                ws->drag_grab = ui_kit.pointer_x - (ax + b.rx + left);
+                                ws->drag_grab = ui_kit.pointer_x - (ax + b.left + left);
                                 ws->dragging = false;
                                 if (ops->on_dirty) ops->on_dirty();
                                 return true;
