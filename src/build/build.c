@@ -92,7 +92,7 @@ static build_setting build_settings[BUILD_SETTING_ROOM] = {
                 To move to a new release: take the .sign file from the
                 mirror's linux-VERSION.tar.sign and paste it here along with
                 the version. */
-        {"kernel_version", "7.4-rc5"},
+        {"kernel_version", "7.4"},
         {"kernel_mirror", "https://cdn.kernel.org/pub/linux/kernel"},
         {"kernel_keys", "torvalds@kernel.org gregkh@kernel.org"},
         /*      The same keys from kernel.org's own key repository, when the
@@ -109,9 +109,28 @@ static build_setting build_settings[BUILD_SETTING_ROOM] = {
                 same bytes the release's .tar.sign is a signature of. A version
                 with no -rc in it takes the tarball and kernel_signature. */
         {"kernel_git", "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git"},
-        {"kernel_tag_object", "c8cbaa094f4f7cc4e4d5a1e3ea7be5dfb362dcbb"},
-        {"kernel_tag_commit", "fe6ff8d5d675c01793b9f051d16055dd4aa75244"},
-        {"kernel_signature", ""},
+        {"kernel_tag_object", ""},
+        {"kernel_tag_commit", ""},
+        {"kernel_signature",
+         "-----BEGIN PGP SIGNATURE-----\n"
+         "Comment: This signature is for the .tar version of the archive\n"
+         "Comment: git archive --format tar --prefix=linux-7.4/ v7.4\n"
+         "Comment: git version 2.56.1\n"
+         "\n"
+         "iQIzBAABCgAdFiEEZH8oZUiU471FcZm+ONu9yGCSaT4FAmsoxO4ACgkQONu9yGCS\n"
+         "aT7zHRAAq1rABd4kJR4yHf8ZD4tBQ5Kd7EcqYy3PlAz7tC67wtVj6Z4Uv1g5XEOd\n"
+         "ruwnQGi1NpPjEQqtyQH9Zr9F9GrLCF7mVNlaCZ5XR0cIraj2CLm+uFQdNfH/RN5T\n"
+         "lagRgDoXKDZEtDbcMg13bWPO1aBP21xNzqRAAWRNLmd5b1jv8YR/wAE71tGYNcZ2\n"
+         "4gv2PiPDB5AL2TWMZDFMVGSemGwK5HvwY0tok1oo6L2m8mmJ0KBMEHA2ALieCHjh\n"
+         "tq1Thso7Jrcjd1BYnagBWBPnaIBxxjhjjd4d6PcwiR+sTY//91Ns08NodwsHaXJ5\n"
+         "5OMJkgaugoexuQXJ+qQq9xUWTTFuTk8sTEtEwkUb1/yuo+LGB+qwlzPBIV15mu+Z\n"
+         "4gDKekkFEXvgtOJK6hgy70AyZgtiAYWP4qTludO09VnpVwDhbw2lx/cZ26Cx6oOc\n"
+         "S+pLVEyDYaXe7ZjnhhGDGzOK3NAxGoMswevkozESrbkuSwDKKaudjqxKJzFH8A/a\n"
+         "rTS4ou84cpqWgINdBR7SJeYvmtr/9a3cX+TWM9vavzp495Kkcc2Spgas8MutEoUL\n"
+         "ChxRSE9vvqR7gLyo193t47IeuVIkEhIVvBw6pEIGYep36D6l3yf9wl/hKaL5QdM3\n"
+         "Rt66pfGfB7ncOwBrVIub894fxwrRwWZ5qZA/DxEkDCB5Y2VREYA=\n"
+         "=RQ+q\n"
+         "-----END PGP SIGNATURE-----\n"},
 
         /*      Linking a freestanding binary of this tree's own shape.
                 The head and tail are separate so the whole-program flags land
